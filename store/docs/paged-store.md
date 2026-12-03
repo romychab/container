@@ -423,6 +423,6 @@ when (val result = state) {
 | `optimisticUpdate { }`                                           | Update the merged list in the cache                                                                 |
 | `updateWith(storeResult)`                                        | Replace the cached result with any `StoreResult`                                                    |
 | `whenActive { }`                                                 | Run a block while the store has observers                                                           |
-| `queryFlow`, `submitQuery(query, metadata?)`, `submitQueryAsync(query, metadata?)` | Query support (`PagedQueryStore` only); optional `metadata` merged into the emitted result |
+| `queryFlow`, `submitQuery(query, metadata?, failureStrategy?, loadConfig?)`, `submitQueryAsync(query, metadata?)` | Query support (`PagedQueryStore` only); optional `metadata` merged into the emitted result; `failureStrategy` picks the current query after a failed load ([When a query fails](simple-store.md#when-a-query-fails)); `loadConfig` overrides how this load is shown ([Showing one query load differently](simple-store.md#showing-one-query-load-differently)) |
 | `result.nextPageState`                                           | `Idle` / `Pending` / `Error` state of the next-page load                                            |
 | `result.totalPagedItemsCount`                                    | Total item count reported via `PagedList(totalCount = …)` (`-1` if unknown); shortcut for `result.metadata.totalPagedItemsCount` |

@@ -434,6 +434,27 @@ keyedStore.submitQueryAsync(key, newQuery)
 `submitQuery` / `submitQueryAsync` act on the in-memory cache and are a **no-op
 when the store/key has no active observer** (observe first).
 
+`submitQuery` rethrows a failed load. By default the failed query stays current
+(the next reload retries it); `failureStrategy` changes that without a new load,
+and never overwrites a query submitted meanwhile:
+
+```kotlin
+store.submitQuery(q, failureStrategy = QueryFailureStrategy.RestorePrevious)   // back to the query before this call
+store.submitQuery(q, failureStrategy = QueryFailureStrategy.Replace(empty))    // e.g. clear a rejected password
+store.submitQuery(q, failureStrategy = QueryFailureStrategy.Custom { f ->      // f: failedQuery, previousQuery, exception
+    if (f.exception is WrongPasswordException) f.previousQuery else f.failedQuery
+})
+keyedStore.submitQuery(key, q, failureStrategy = QueryFailureStrategy.RestorePrevious)
+```
+
+`submitQuery` also takes a per-call `loadConfig` that overrides the observers'
+`LoadRequest.queryConfig` for this one load (`null` = use the requests):
+
+```kotlin
+store.submitQuery(q, loadConfig = LoadConfig.SilentLoadingAndError) // keep content while loading and on failure
+store.submitQuery(q, loadConfig = LoadConfig.Normal)                // full Loading even for silent observers
+```
+
 ### 2. External query flow — the caller owns the query
 
 The query comes from a `Flow`/`StateFlow` you already have (e.g. a ViewModel's

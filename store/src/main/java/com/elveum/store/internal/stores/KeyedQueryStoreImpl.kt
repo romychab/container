@@ -2,6 +2,8 @@
 
 package com.elveum.store.internal.stores
 
+import com.elveum.container.LoadConfig
+import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.subject.ValueLoader
 import com.elveum.store.internal.builders.SharedConfig
@@ -83,8 +85,13 @@ internal class KeyedQueryStoreImpl<Key : Any, Q : Any, T : Any>(
 
     override fun observeQueryFlow(key: Key) = coreStore.observeQueryFlow(key)
 
-    override suspend fun submitQuery(key: Key, query: Q, metadata: ContainerMetadata) =
-        coreStore.submitQuery(key, query, metadata)
+    override suspend fun submitQuery(
+        key: Key,
+        query: Q,
+        metadata: ContainerMetadata,
+        failureStrategy: QueryFailureStrategy<Q>,
+        loadConfig: LoadConfig?,
+    ) = coreStore.submitQuery(key, query, metadata, failureStrategy, loadConfig)
 
     override fun submitQueryAsync(key: Key, query: Q, metadata: ContainerMetadata) =
         coreStore.submitQueryAsync(key, query, metadata)

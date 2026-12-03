@@ -1,5 +1,7 @@
 package com.elveum.store.stores.paged
 
+import com.elveum.container.LoadConfig
+import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.container.ContainerMetadata
 import com.elveum.store.load.LoadRequest
 import com.elveum.store.load.StoreResult
@@ -27,9 +29,16 @@ public interface PagedQueryStore<Q : Any, T : Any> :
 
     /**
      * Submit a query and wait for finishing. The submitted query can be
-     * canceled by a new query.
+     * canceled by a new query. If the load fails, the exception is rethrown and
+     * [failureStrategy] defines which query stays current. A non-null [loadConfig]
+     * overrides how this load is shown to observers.
      */
-    override suspend fun submitQuery(query: Q, metadata: ContainerMetadata)
+    override suspend fun submitQuery(
+        query: Q,
+        metadata: ContainerMetadata,
+        failureStrategy: QueryFailureStrategy<Q>,
+        loadConfig: LoadConfig?,
+    )
 
     /**
      * The same as [submitQuery], but without waiting for results.

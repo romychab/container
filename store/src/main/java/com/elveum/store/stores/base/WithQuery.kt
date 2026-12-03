@@ -1,5 +1,6 @@
 package com.elveum.store.stores.base
 
+import com.elveum.container.LoadConfig
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.EmptyMetadata
 import kotlinx.coroutines.flow.StateFlow
@@ -22,8 +23,24 @@ public interface WithQuery<Q> {
      * exists only while the store has at least one active observer. If the store is not
      * currently observed, the submitted query is not retained and this call has no effect;
      * start observing the store before submitting a query.
+     *
+     * If the load fails, the exception is rethrown and [failureStrategy] defines which
+     * query stays current.
+     *
+     * @param query the new query value.
+     * @param metadata custom metadata values merged into the emitted result.
+     * @param failureStrategy defines which query stays current if the load fails; the
+     *   exception is rethrown either way. By default the failed query stays current.
+     * @param loadConfig how this load is shown to observers, e.g. [LoadConfig.SilentLoading]
+     *   keeps the current content while loading. `null` uses the query config of each
+     *   observer's `LoadRequest`.
      */
-    public suspend fun submitQuery(query: Q, metadata: ContainerMetadata = EmptyMetadata)
+    public suspend fun submitQuery(
+        query: Q,
+        metadata: ContainerMetadata = EmptyMetadata,
+        failureStrategy: QueryFailureStrategy<Q> = QueryFailureStrategy.KeepFailed,
+        loadConfig: LoadConfig? = null,
+    )
 
     /**
      * The same as [submitQuery], but without waiting for results.

@@ -1,5 +1,7 @@
 package com.elveum.store.stores.keyed
 
+import com.elveum.container.LoadConfig
+import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.EmptyMetadata
 import kotlinx.coroutines.flow.StateFlow
@@ -35,11 +37,25 @@ public interface KeyedQueryStore<Key : Any, Q : Any, T : Any> : KeyedStore<Key, 
      * at least one active observer. Submitting a query for a key that is not currently
      * observed has no effect; start observing [key] before submitting a query for it.
      *
+     * If the load fails, the exception is rethrown and [failureStrategy] defines which
+     * query stays current.
+     *
      * @param key the key whose query should be updated.
      * @param query the new query value.
      * @param metadata custom metadata values merged into the emitted result.
+     * @param failureStrategy defines which query stays current for [key] if the load fails;
+     *   the exception is rethrown either way. By default the failed query stays current.
+     * @param loadConfig how this load is shown to the observers of [key], e.g.
+     *   [LoadConfig.SilentLoading] keeps the current content while loading. `null` uses the
+     *   query config of each observer's `LoadRequest`.
      */
-    public suspend fun submitQuery(key: Key, query: Q, metadata: ContainerMetadata = EmptyMetadata)
+    public suspend fun submitQuery(
+        key: Key,
+        query: Q,
+        metadata: ContainerMetadata = EmptyMetadata,
+        failureStrategy: QueryFailureStrategy<Q> = QueryFailureStrategy.KeepFailed,
+        loadConfig: LoadConfig? = null,
+    )
 
     /**
      * The same as [submitQuery], but returns immediately without waiting for the

@@ -509,5 +509,5 @@ Keyed stores are created with `simpleStoreBuilder<T>().withKeys<Key>()`
 | `activeKeys`                                     | `StateFlow<Set<Key>>` of currently active keys                    |
 | `whenActive { }`                                | Run a block while the store has observers (any key)               |
 | `observeQueryFlow(key)`                         | Keyed-query: observe the current query for `key`                  |
-| `submitQuery(key, query, metadata?)` / `submitQueryAsync(key, query, metadata?)` | Keyed-query: change the query for one key (no request); optional `metadata` merged into the emitted result |
+| `submitQuery(key, query, metadata?, failureStrategy?, loadConfig?)` / `submitQueryAsync(key, query, metadata?)` | Keyed-query: change the query for one key; optional `metadata` merged into the emitted result; `failureStrategy` picks the key's query after a failed load ([When a query fails](simple-store.md#when-a-query-fails)); `loadConfig` overrides how this load is shown ([Showing one query load differently](simple-store.md#showing-one-query-load-differently)) |
 | `onItemRendered(key, index)`                    | Paged-keyed: request the next page for `key` as items are shown   |

@@ -2,6 +2,10 @@
 
 package com.elveum.store.internal.stores.common
 
+import com.elveum.container.LoadConfig
+import kotlinx.coroutines.CancellationException
+import com.elveum.store.stores.base.QueryFailureStrategy
+import com.elveum.store.stores.base.QueryFailure
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.EmptyMetadata
 import com.elveum.container.ReloadFunction
@@ -89,12 +93,28 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     val activeKeys: StateFlow<Set<Key>> = cache.spyOnArgs()
         .stateMap { keys -> keys.map { it.key }.toSet() }
 
-    suspend fun submitQuery(key: Key, query: Q, metadata: ContainerMetadata) {
+    suspend fun submitQuery(
+        key: Key,
+        query: Q,
+        metadata: ContainerMetadata,
+        failureStrategy: QueryFailureStrategy<Q> = QueryFailureStrategy.KeepFailed,
+        loadConfig: LoadConfig? = null,
+    ) {
+        val previousQuery = observeQueryFlow(key).value
         updateQuery(key, query)
         delay(queryDebounceMillis)
         val queriesAfterDelay = currentQueriesFlow.value
         if (queriesAfterDelay[key] == query) {
-            invalidate(key, metadata, isByQuery = true)
+            try {
+                invalidate(key, metadata, isByQuery = true, configOverride = loadConfig)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                // the load error stays the primary one even if a custom resolver throws
+                runCatching { applyFailureStrategy(key, QueryFailure(query, previousQuery, e), failureStrategy) }
+                    .onFailure(e::addSuppressed)
+                throw e
+            }
         }
     }
 
@@ -163,11 +183,13 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         key: Key,
         metadata: ContainerMetadata,
         isByQuery: Boolean = false,
+        configOverride: LoadConfig? = null,
     ) {
         coroutineScope {
             getKeyRecords(key).forEach {
                 launch {
-                    val config = if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
+                    val config = configOverride
+                        ?: if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
                     cache
                         .reload(it, config, it.loadRequest.metadata + metadata)
                         .collect()
@@ -262,6 +284,23 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
 
     fun onItemRendered(key: Key, index: Int) {
         get(key).onItemRendered(index)
+    }
+
+    private fun applyFailureStrategy(
+        key: Key,
+        failure: QueryFailure<Q>,
+        strategy: QueryFailureStrategy<Q>,
+    ) {
+        val newQuery = when (strategy) {
+            QueryFailureStrategy.KeepFailed -> return
+            QueryFailureStrategy.RestorePrevious -> failure.previousQuery
+            is QueryFailureStrategy.Replace -> strategy.query
+            is QueryFailureStrategy.Custom -> strategy.resolve(failure)
+        }
+        // only the failed query is replaced; a newer one submitted meanwhile is kept
+        currentQueriesFlow.update { oldMap ->
+            if (oldMap[key] == failure.failedQuery) oldMap + (key to newQuery) else oldMap
+        }
     }
 
     private fun updateQuery(key: Key, query: Q) {

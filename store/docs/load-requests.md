@@ -124,7 +124,13 @@ being loaded. They come in two families, one per reload trigger:
   load fails, the failure replaces the content.
 - **`keepContentOnLoadAndError()` / `keepContentOnQueryAndError()`** - the
   previous content also survives a failed load; the UI keeps showing the old
-  data instead of an error screen.
+  data instead of an error screen. The failed query still stays current; pass a
+  `failureStrategy` to `submitQuery` to change that (see
+  [When a query fails](simple-store.md#when-a-query-fails)).
+
+To show a single `submitQuery` load differently from the observers' requests,
+pass it a `loadConfig` (see
+[Showing one query load differently](simple-store.md#showing-one-query-load-differently)).
 
 Each trigger is configured independently. Without a matching option for a
 given trigger, observers see `StoreResult.Loading` for the duration of that

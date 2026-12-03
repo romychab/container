@@ -331,6 +331,63 @@ Key points:
   Both accept an optional `metadata: ContainerMetadata` merged into the
   emitted result (see [Metadata](store-results.md#attaching-custom-metadata-to-a-reload-or-query)).
 
+### Showing one query load differently
+
+Observers choose how query loads are shown through their `LoadRequest`
+(`keepContentOnQuery()` and friends). To show a single `submitQuery` load
+differently, pass a `loadConfig`; it applies to every observer of this load
+only, and later loads use the observers' requests again:
+
+```kotlin
+// keep the current content on screen while this query loads, and if it fails
+store.submitQuery(query, loadConfig = LoadConfig.SilentLoadingAndError)
+
+// show a full loading state even to observers with a silent request
+store.submitQuery(query, loadConfig = LoadConfig.Normal)
+```
+
+`null` (the default) uses the query config of each observer's `LoadRequest`.
+Only the suspending `submitQuery` takes a `loadConfig`.
+
+### When a query fails
+
+By default a query whose load failed stays current: the error shown to
+observers belongs to that query, and the next reload (`invalidate`, a
+`LoadRequest` change) retries it. `submitQuery` rethrows the load error, and
+its optional `failureStrategy` decides which query stays current instead:
+
+| Strategy                                   | Current query after a failed load                          |
+|--------------------------------------------|------------------------------------------------------------|
+| `QueryFailureStrategy.KeepFailed` (default) | The failed query                                           |
+| `QueryFailureStrategy.RestorePrevious`     | The query that was current when `submitQuery` was called   |
+| `QueryFailureStrategy.Replace(query)`      | The given query, e.g. an empty one to clear a password     |
+| `QueryFailureStrategy.Custom { failure -> }` | The query returned by the lambda; `failure` holds the failed and previous queries and the exception |
+
+Changing the query this way never starts a new load, and a query submitted
+while the failed load was running is never overwritten. Cancellation is not a
+failure, so no strategy is applied then. Only the suspending `submitQuery`
+takes a strategy.
+
+This fits observers that keep content on errors
+(`keepContentOnQueryAndError()`): they still show the previous content, and
+`RestorePrevious` makes the query match it again. One exception: with a
+`debounceMillis`, queries submitted in quick succession supersede each other,
+so the previous query can be one that was never loaded.
+
+```kotlin
+suspend fun unlock(password: String) {
+    store.submitQuery(
+        query = DetailQuery(password),
+        // the locked message stays on screen; the error reaches only this caller
+        loadConfig = LoadConfig.SilentLoadingAndError,
+        failureStrategy = QueryFailureStrategy.Custom { failure ->
+            // forget a rejected password, but keep it when the network failed
+            if (failure.exception is WrongPasswordException) DetailQuery() else failure.failedQuery
+        },
+    )
+}
+```
+
 ### External query flow
 
 Instead of driving the query imperatively with `submitQuery`, you can pass an
@@ -503,4 +560,4 @@ master-detail synchronization example.
 | `updateIfSuccess { old -> new }`                                 | Read-modify-write the cached value; no-op unless the current value is `Loaded`                 |
 | `updateWith(storeResult)`                                        | Replace the cached result with any `StoreResult`                                               |
 | `whenActive { }`                                                 | Run a block while the store has observers                                                      |
-| `queryFlow`, `submitQuery(query, metadata?)`, `submitQueryAsync(query, metadata?)` | Query support (`SimpleQueryStore` only); optional `metadata` is merged into the emitted result |
+| `queryFlow`, `submitQuery(query, metadata?, failureStrategy?, loadConfig?)`, `submitQueryAsync(query, metadata?)` | Query support (`SimpleQueryStore` only); optional `metadata` is merged into the emitted result; `failureStrategy` picks the current query after a failed load ([When a query fails](#when-a-query-fails)); `loadConfig` overrides how this load is shown ([Showing one query load differently](#showing-one-query-load-differently)) |

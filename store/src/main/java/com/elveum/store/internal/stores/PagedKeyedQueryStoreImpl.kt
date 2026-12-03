@@ -2,6 +2,8 @@
 
 package com.elveum.store.internal.stores
 
+import com.elveum.container.LoadConfig
+import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.container.ContainerMetadata
 import com.elveum.store.internal.builders.paged.SharedPageConfig
 import com.elveum.store.internal.stores.common.CorePageFetcher
@@ -61,8 +63,13 @@ internal class PagedKeyedQueryStoreImpl<Key : Any, Q : Any, PageKey : Any, T : A
 
     override fun observeQueryFlow(key: Key) = coreStore.observeQueryFlow(key)
 
-    override suspend fun submitQuery(key: Key, query: Q, metadata: ContainerMetadata) =
-        coreStore.submitQuery(key, query, metadata)
+    override suspend fun submitQuery(
+        key: Key,
+        query: Q,
+        metadata: ContainerMetadata,
+        failureStrategy: QueryFailureStrategy<Q>,
+        loadConfig: LoadConfig?,
+    ) = coreStore.submitQuery(key, query, metadata, failureStrategy, loadConfig)
 
     override fun submitQueryAsync(key: Key, query: Q, metadata: ContainerMetadata) =
         coreStore.submitQueryAsync(key, query, metadata)

@@ -1,5 +1,7 @@
 package com.elveum.store.internal.stores
 
+import com.elveum.container.LoadConfig
+import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.container.ContainerMetadata
 import com.elveum.store.load.LoadRequest
 import com.elveum.store.load.StoreResult
@@ -14,8 +16,13 @@ internal class SimpleQueryStoreImpl<Q : Any, T : Any>(
 
     override val queryFlow: StateFlow<Q> get() = origin.observeQueryFlow(Unit)
 
-    override suspend fun submitQuery(query: Q, metadata: ContainerMetadata) {
-        origin.submitQuery(Unit, query, metadata)
+    override suspend fun submitQuery(
+        query: Q,
+        metadata: ContainerMetadata,
+        failureStrategy: QueryFailureStrategy<Q>,
+        loadConfig: LoadConfig?,
+    ) {
+        origin.submitQuery(Unit, query, metadata, failureStrategy, loadConfig)
     }
 
     override fun submitQueryAsync(query: Q, metadata: ContainerMetadata) {

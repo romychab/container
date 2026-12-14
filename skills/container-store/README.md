@@ -42,5 +42,3 @@ discovers skills (e.g. `~/.agents/skills/` for Codex), or paste
 | `SKILL.md` | Entry point: when to use, dependency setup, store-type decision table, quick reference |
 | `references/api.md` | Every public import, `StoreResult` / `LoadRequest` semantics, typical operations |
 | `references/patterns.md` | Layer-by-layer patterns: data sources, repositories, ViewModels, Compose, DI, scoping |
-
-The skill matches the library version in the `metadata.version` field of `SKILL.md`.

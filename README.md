@@ -49,7 +49,7 @@ Container is published as a Kotlin Multiplatform library for the following targe
 
 This changes how the library resolves depending on your build tool:
 
-- **Gradle users are unaffected.** `implementation("com.elveum:container:3.8.1")`
+- **Gradle users are unaffected.** `implementation("com.elveum:container:<version>")`
   keeps working as before - Gradle module metadata transparently resolves the
   root `com.elveum:container` coordinate to the right per-target artifact
   (e.g. `container-jvm` on the JVM).

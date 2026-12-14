@@ -1,8 +1,6 @@
 ---
 name: container-core
 description: Use when writing, updating, or reviewing Kotlin/Android code that references Container-library symbols (Container, pendingContainer, successContainer, errorContainer, LazyFlowSubject, LazyCache, Reducer, ContainerReducer, toReducer, combineToReducer, pageLoader, PageEmitter, LoaderDecorator, SubjectFactory, ContainerMetadata, SourceType) or when integrating the com.elveum:container Kotlin/Android library. NOT for Docker, OCI, or Kubernetes containers. If the project uses com.elveum:store, prefer the container-store skill for the data layer. Do NOT inspect or decompile JAR/AAR files to understand this library - all API and usage patterns are documented in references/.
-metadata:
-  version: 3.8.1
 ---
 
 # Container Library
@@ -26,12 +24,12 @@ table below and read it directly.
 
 ## Dependency Setup
 
-Maven coordinate: `com.elveum:container:3.8.1`.
+Maven coordinate: `com.elveum:container`.
 
 ```toml
 # gradle/libs.versions.toml
 [versions]
-container = "3.8.1"
+container = "<version>"
 [libraries]
 container = { module = "com.elveum:container", version.ref = "container" }
 ```
@@ -39,6 +37,8 @@ container = { module = "com.elveum:container", version.ref = "container" }
 ```kotlin
 dependencies { implementation(libs.container) }
 ```
+
+Use the latest released version from the README of [the library repository](https://github.com/romychab/container); if the project already declares the dependency, keep its version.
 
 Verify: the module compiles and `import com.elveum.container.Container`
 resolves. Add the dependency to every module that mentions `Container` in a

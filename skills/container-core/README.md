@@ -46,5 +46,3 @@ discovers skills (e.g. `~/.agents/skills/` for Codex), or paste
 | `references/reducers.md` | `Reducer`, `ContainerReducer`, `toReducer`, `combineToReducer`, `ReducerOwner` |
 | `references/patterns.md` | Architecture patterns across app layers, `LoaderDecorator`, DI, scoping |
 | `references/testing.md` | Testing `Container`-based code |
-
-The skill matches the library version in the `metadata.version` field of `SKILL.md`.

@@ -1,5 +1,6 @@
 package com.elveum.store.keyed
 
+import com.elveum.container.BackgroundLoadState
 import com.elveum.container.LocalSourceType
 import com.elveum.container.RemoteSourceType
 import com.elveum.store.exceptions.NoCachedDataException
@@ -134,6 +135,31 @@ class KeyedStoreLocalStorageTest : AbstractKeyedStoreTest() {
 
         // the reactive emission must NOT mask the error
         assertTrue(collector.lastItem.isFailed())
+    }
+
+    @Test
+    fun `GIVEN reactive storage with data AND silent errors WHEN fetch fails at once THEN stored value is kept with error`() = runFlowTest {
+        val exception = IllegalStateException("offline")
+        val storageFlow = MutableStateFlow<String?>("stored")
+        val store = storeBuilder()
+            .addReactiveLocalStorage()
+            .build(
+                onFetch = { throw exception }, // fails without suspending
+                onSaveToStorage = { _, value -> storageFlow.value = value },
+                onObserveStorage = { storageFlow },
+            )
+        val request = LoadRequest.builder().keepContentOnLoadAndError().build()
+
+        val collector = store.observe("k1", request).startCollecting()
+        runCurrent()
+
+        assertResult(StoreResult.Loaded("stored"), collector.lastItem)
+        assertEquals(BackgroundLoadState.Error(exception), collector.lastItem.backgroundLoadState)
+
+        // later storage emissions keep updating the store
+        storageFlow.value = "stored-2"
+        runCurrent()
+        assertResult(StoreResult.Loaded("stored-2"), collector.lastItem)
     }
 
     @Test

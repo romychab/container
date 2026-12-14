@@ -34,6 +34,7 @@ internal interface LoadTask<T> {
         val flowDependencyStore: FlowDependencyStore,
         val loaderDecorator: LoaderDecorator = LoaderDecorator,
         val currentContainer: () -> Container<T> = { pendingContainer() },
+        val onEmit: (Container<T>) -> Unit = {},
     )
 
     open class FlowEmitterCreator<T>(
@@ -108,7 +109,7 @@ internal interface LoadTask<T> {
         override fun execute(
             executeParams: ExecuteParams<T>,
         ) = channelFlow {
-            val channelFlowCollector = ChannelFlowCollector<Container<T>>(this)
+            val channelFlowCollector = ChannelFlowCollector<Container<T>>(this, executeParams.onEmit)
             val emitter = flowEmitterCreator.create(channelFlowCollector, executeParams)
             val statefulEmitter = StatefulEmitterImpl(
                 emitter = emitter,

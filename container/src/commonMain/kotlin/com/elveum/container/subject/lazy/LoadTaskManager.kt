@@ -29,6 +29,10 @@ internal class LoadTaskManager<T>(
     private val outputFlow = MutableStateFlow<Container<T>>(Container.Pending)
     private var job: Job? = null
 
+    // The last value sent by the running load task. It can be newer than outputFlow,
+    // which receives values asynchronously and may drop them (conflate).
+    private var lastEmission: Emission<T>? = null
+
     fun listen(): StateFlow<Container<T>> = outputFlow
 
     fun startProcessingLoads(
@@ -36,14 +40,14 @@ internal class LoadTaskManager<T>(
         flowDependencyStore: FlowDependencyStore,
     ) = lock.withLock {
         if (job != null) return@withLock
-        val currentContainer: () -> Container<T> = { outputFlow.value }
         job = scope.launch {
             inputFlow
                 .collectLatest { loadTask ->
                     val executeParams = LoadTask.ExecuteParams(
                         flowDependencyStore = flowDependencyStore,
                         loaderDecorator = loaderDecorator,
-                        currentContainer = currentContainer,
+                        currentContainer = { currentContainer(loadTask) },
+                        onEmit = { container -> onEmit(loadTask, container) },
                     )
                     loadTask.execute(executeParams)
                         .run(transformation)
@@ -58,6 +62,7 @@ internal class LoadTaskManager<T>(
         if (job == null) return@withLock
         job?.cancel()
         job = null
+        lastEmission = null
         outputFlow.value = Container.Pending
         inputFlow.value.cancel("Load task cancelled since the last collector has been stopped.")
         inputFlow.update { oldLoadTask ->
@@ -66,17 +71,19 @@ internal class LoadTaskManager<T>(
         }
     }
 
-    fun interceptByLoader(container: Container<T>): Boolean {
+    fun interceptByLoader(container: Container<T>): Boolean = lock.withLock {
         val transformedContainer = inputFlow.value.intercept(container)
         if (transformedContainer !== container) {
+            lastEmission = null
             outputFlow.value = transformedContainer
-            return true
+            true
         } else {
-            return false
+            false
         }
     }
 
     fun submitNewLoadTask(loadTask: LoadTask<T>) = lock.withLock {
+        lastEmission = null
         if (job != null) {
             loadTask.initialContainer?.let { outputFlow.value = it }
         }
@@ -87,6 +94,16 @@ internal class LoadTaskManager<T>(
     }
 
     fun getLastLoadTask() = inputFlow.value
+
+    private fun currentContainer(loadTask: LoadTask<T>): Container<T> = lock.withLock {
+        lastEmission?.takeIf { it.loadTask === loadTask }?.container ?: outputFlow.value
+    }
+
+    private fun onEmit(loadTask: LoadTask<T>, container: Container<T>) = lock.withLock {
+        if (inputFlow.value === loadTask) {
+            lastEmission = Emission(loadTask, container)
+        }
+    }
 
     private suspend fun setOutputValueIfNotCancelled(
         loadTask: LoadTask<T>,
@@ -101,5 +118,10 @@ internal class LoadTaskManager<T>(
             }
         }
     }
+
+    private class Emission<T>(
+        val loadTask: LoadTask<T>,
+        val container: Container<T>,
+    )
 
 }

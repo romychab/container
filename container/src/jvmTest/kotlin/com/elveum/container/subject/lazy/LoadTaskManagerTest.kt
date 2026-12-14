@@ -284,5 +284,55 @@ class LoadTaskManagerTest {
         assertFalse(result)
     }
 
+    @Test
+    fun currentContainer_returnsLastEmission_beforeItReachesOutput() = runTest {
+        val loadTask = MockLoadTask(this)
+        val executeParams = startLoadTask(loadTask)
+
+        executeParams.onEmit(successContainer("1"))
+
+        assertEquals(pendingContainer(), loadTaskManager.listen().value)
+        assertEquals(successContainer("1"), executeParams.currentContainer())
+    }
+
+    @Test
+    fun currentContainer_afterInterceptByLoader_returnsInterceptedValue() = runTest {
+        val loadTask = MockLoadTask(this)
+        val executeParams = startLoadTask(loadTask)
+        loadTask.controller.mockIntercept { container -> container.map { "$it-updated" } }
+
+        executeParams.onEmit(successContainer("1"))
+        loadTaskManager.interceptByLoader(successContainer("2"))
+
+        assertEquals(successContainer("2-updated"), executeParams.currentContainer())
+    }
+
+    @Test
+    fun currentContainer_ignoresEmissionsOfReplacedTask() = runTest {
+        val loadTask1 = MockLoadTask(this)
+        val executeParams1 = startLoadTask(loadTask1)
+        val loadTask2 = MockLoadTask(this, initialContainer = successContainer("initial"))
+        loadTaskManager.submitNewLoadTask(loadTask2)
+        runCurrent()
+        loadTask2.controller.start()
+        runCurrent()
+        val executeParams2 = loadTask2.controller.executeParams!!
+
+        executeParams1.onEmit(successContainer("old"))
+
+        assertEquals(successContainer("initial"), executeParams2.currentContainer())
+        assertEquals(successContainer("initial"), executeParams1.currentContainer())
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.startLoadTask(
+        loadTask: MockLoadTask,
+    ): LoadTask.ExecuteParams<String> {
+        loadTaskManager.startProcessingLoads(backgroundScope, flowDependencyStore)
+        loadTaskManager.submitNewLoadTask(loadTask)
+        runCurrent()
+        loadTask.controller.start()
+        runCurrent()
+        return loadTask.controller.executeParams!!
+    }
 
 }

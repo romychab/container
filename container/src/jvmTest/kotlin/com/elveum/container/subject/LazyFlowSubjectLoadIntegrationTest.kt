@@ -1,5 +1,6 @@
 package com.elveum.container.subject
 
+import com.elveum.container.BackgroundLoadState
 import com.elveum.container.Container
 import com.elveum.container.Container.Pending
 import com.elveum.container.EmptyMetadata
@@ -8,6 +9,8 @@ import com.elveum.container.LoadTrigger
 import com.elveum.container.RemoteSourceType
 import com.elveum.container.ReplaceErrorsOnReload
 import com.elveum.container.SourceTypeMetadata
+import com.elveum.container.backgroundLoadState
+import com.elveum.container.getOrNull
 import com.elveum.container.get
 import com.elveum.container.pendingContainer
 import com.elveum.container.sourceType
@@ -519,5 +522,38 @@ internal class LazyFlowSubjectLoadIntegrationTest : AbstractLazyFlowSubjectInteg
             ),
             collectedItems.raw(),
         )
+    }
+
+    @Test
+    fun silentErrors_whenLoaderFailsRightAfterEmitting_keepsEmittedValue() = runFlowTest {
+        val exception = IllegalStateException("failed")
+        val subject = createLazyFlowSubject(loadConfig = LoadConfig.SilentLoadingAndError) {
+            emit("cached")
+            throw exception // fails before the emitted value reaches the subject's state
+        }
+
+        val collectedItems = subject.listen(ContainerConfiguration(emitBackgroundLoads = true)).startCollecting()
+        runCurrent()
+
+        val lastItem = collectedItems.lastItem
+        assertEquals("cached", lastItem.getOrNull())
+        assertEquals(BackgroundLoadState.Error(exception), lastItem.backgroundLoadState)
+    }
+
+    @Test
+    fun silentErrors_whenLoaderFailsAfterSuspending_keepsEmittedValue() = runFlowTest {
+        val exception = IllegalStateException("failed")
+        val subject = createLazyFlowSubject(loadConfig = LoadConfig.SilentLoadingAndError) {
+            emit("cached")
+            delay(10)
+            throw exception
+        }
+
+        val collectedItems = subject.listen(ContainerConfiguration(emitBackgroundLoads = true)).startCollecting()
+        advanceTimeBy(11)
+
+        val lastItem = collectedItems.lastItem
+        assertEquals("cached", lastItem.getOrNull())
+        assertEquals(BackgroundLoadState.Error(exception), lastItem.backgroundLoadState)
     }
 }

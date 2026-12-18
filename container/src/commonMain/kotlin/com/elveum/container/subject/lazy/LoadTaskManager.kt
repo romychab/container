@@ -6,6 +6,7 @@ import com.elveum.container.LoadTrigger
 import com.elveum.container.LoadTriggerMetadata
 import com.elveum.container.internal.Lock
 import com.elveum.container.internal.withLock
+import com.elveum.container.subject.StatefulValueLoader
 import com.elveum.container.subject.transformation.ContainerTransformation
 import com.elveum.container.subject.transformation.EmptyContainerTransformation
 import com.elveum.container.subject.transformation.LoaderDecorator
@@ -64,6 +65,10 @@ internal class LoadTaskManager<T>(
         job = null
         lastEmission = null
         outputFlow.value = Container.Pending
+        // The loader has to know that the value it has loaded is dropped, even if
+        // the value has been updated from outside since then.
+        val lastLoader = inputFlow.value.lastRealLoader
+        if (lastLoader is StatefulValueLoader<T>) lastLoader.intercept(Container.Pending)
         inputFlow.value.cancel("Load task cancelled since the last collector has been stopped.")
         inputFlow.update { oldLoadTask ->
             val updatedMetadata = oldLoadTask.lastFilteredRealMetadata + LoadTriggerMetadata(LoadTrigger.CacheExpired)

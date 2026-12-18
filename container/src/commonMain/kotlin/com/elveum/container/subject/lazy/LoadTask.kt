@@ -5,13 +5,16 @@ import com.elveum.container.ContainerMetadata
 import com.elveum.container.EmptyMetadata
 import com.elveum.container.LoadConfig
 import com.elveum.container.LoadConfigOneShotMetadata
+import com.elveum.container.LoadTrigger
 import com.elveum.container.get
 import com.elveum.container.pendingContainer
 import com.elveum.container.isReloadDependencies
+import com.elveum.container.loadTrigger
 import com.elveum.container.subject.FlowSubject
 import com.elveum.container.subject.StatefulValueLoader
 import com.elveum.container.subject.ValueLoader
 import com.elveum.container.subject.transformation.LoaderDecorator
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -91,6 +94,12 @@ internal interface LoadTask<T> {
         override val lastRealLoader: ValueLoader<T> = loader
         override val lastRealMetadata: ContainerMetadata = metadata
 
+        @Volatile
+        private var isStarted = false
+
+        val isPendingNewLoad: Boolean
+            get() = !isStarted && metadata.loadTrigger == LoadTrigger.NewLoad
+
         constructor(
             loader: ValueLoader<T>,
             metadata: ContainerMetadata,
@@ -121,6 +130,7 @@ internal interface LoadTask<T> {
             val statefulLoader = StatefulValueLoader.wrap(loader)
             try {
                 executeParams.flowDependencyStore.begin(metadata.isReloadDependencies)
+                isStarted = true
                 with(statefulLoader) { statefulEmitter.statefulInvoke(executeParams.loaderDecorator) }
             } finally {
                 executeParams.flowDependencyStore.end()
@@ -158,3 +168,10 @@ internal interface LoadTask<T> {
  */
 internal val <T> LoadTask<T>.lastFilteredRealMetadata: ContainerMetadata
     get() = lastRealMetadata.filter { it !is ContainerMetadata.OneShot || !it.isOneShot }
+
+/**
+ * Whether the task is a new load (not a reload of the previous one) which has
+ * not been started yet.
+ */
+internal val LoadTask<*>.isPendingNewLoad: Boolean
+    get() = this is LoadTask.Load<*> && isPendingNewLoad

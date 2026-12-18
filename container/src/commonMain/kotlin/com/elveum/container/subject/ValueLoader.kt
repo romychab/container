@@ -27,6 +27,18 @@ public interface StatefulValueLoader<T> : ValueLoader<T> {
 
     public suspend fun StatefulEmitter<T>.statefulInvoke(decorator: LoaderDecorator)
 
+    /**
+     * Called when a value is assigned from outside (e.g. `updateWith`) on top of
+     * the value loaded by this loader. Return another container instance to tell
+     * that the loader has taken the value and handles it on its own; return the same
+     * instance to let the value be assigned as usual. In the latter case the assigned
+     * value is not a value of this loader anymore, so the next values assigned from
+     * outside are not passed to it until its next load.
+     *
+     * It is also called with [Container.Pending] when the value loaded by this loader
+     * (updated from outside or not) is dropped since the cache timeout has expired.
+     * The returned value is ignored then.
+     */
     public fun intercept(container: Container<T>): Container<T> = container
 
     public companion object {

@@ -20,7 +20,9 @@ import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -555,6 +557,118 @@ class StatefulEmitterImplTest {
                     container.metadata.sourceType == LocalSourceType
             })
         }
+    }
+
+    @Test
+    fun emitSilentFailureState_silentErrorConfig_withSuccessCurrentContainer_emitsAndReturnsItWithBackgroundError() = runTest {
+        val exception = RuntimeException("bg error")
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+
+        val keptContainer = emitter.emitSilentFailureState(exception)
+
+        assertEquals("old-value", keptContainer?.value)
+        assertEquals(BackgroundLoadState.Error(exception), keptContainer?.metadata?.backgroundLoadState)
+        coVerify(exactly = 1) { flowCollector.emit(keptContainer!!) }
+        verify(exactly = 1) { flowSubject.onError(exception) }
+    }
+
+    @Test
+    fun emitSilentFailureState_addsMetadataOfLoadToKeptContainer() = runTest {
+        every { flowEmitter.metadata } returns SourceTypeMetadata(LocalSourceType)
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+
+        val keptContainer = emitter.emitSilentFailureState(RuntimeException("bg error"))
+
+        assertEquals(LocalSourceType, keptContainer?.metadata?.sourceType)
+    }
+
+    @Test
+    fun emitSilentFailureState_whenDependencyHasChanged_returnsNullAndEmitsNothing() = runTest {
+        every { flowDependencyStore.hasChangedDependencies() } returns true
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+
+        assertNull(emitter.emitSilentFailureState(RuntimeException("error")))
+
+        coVerify(exactly = 0) { flowCollector.emit(any()) }
+        verify(exactly = 0) { flowSubject.onError(any()) }
+    }
+
+    @Test
+    fun emitSilentFailureState_doesNotFinishLoad() = runTest {
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+
+        emitter.emitSilentFailureState(RuntimeException("bg error"))
+        emitter.emitCompletedState()
+
+        verify(exactly = 1) { flowSubject.onComplete() }
+        coVerify(exactly = 1) { flowEmitter.emitLastItem() }
+    }
+
+    @Test
+    fun emitSilentFailureState_withoutSilentErrors_returnsNullAndEmitsNothing() = runTest {
+        listOf(LoadConfig.Normal, LoadConfig.SilentLoading).forEach { loadConfig ->
+            val emitter = makeEmitter(
+                loadConfig = loadConfig,
+                currentContainer = { successContainer("old-value") },
+            )
+
+            assertNull(emitter.emitSilentFailureState(RuntimeException("error")))
+        }
+        coVerify(exactly = 0) { flowCollector.emit(any()) }
+        verify(exactly = 0) { flowSubject.onError(any()) }
+    }
+
+    @Test
+    fun emitSilentFailureState_withoutSuccessCurrentContainer_returnsNullAndEmitsNothing() = runTest {
+        listOf(pendingContainer(), errorContainer(RuntimeException("current"))).forEach { currentContainer ->
+            val emitter = makeEmitter(
+                loadConfig = LoadConfig.SilentLoadingAndError,
+                currentContainer = { currentContainer },
+            )
+
+            assertNull(emitter.emitSilentFailureState(RuntimeException("error")))
+        }
+        coVerify(exactly = 0) { flowCollector.emit(any()) }
+        verify(exactly = 0) { flowSubject.onError(any()) }
+    }
+
+    @Test
+    fun emitSilentFailureState_withCancellationException_returnsNullAndEmitsNothing() = runTest {
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+
+        assertNull(emitter.emitSilentFailureState(CancellationException("cancelled")))
+
+        coVerify(exactly = 0) { flowCollector.emit(any()) }
+        verify(exactly = 0) { flowSubject.onError(any()) }
+    }
+
+    @Test
+    fun emitSilentFailureState_afterLoadIsFinished_returnsNullAndEmitsNothing() = runTest {
+        val emitter = makeEmitter(
+            loadConfig = LoadConfig.SilentLoadingAndError,
+            currentContainer = { successContainer("old-value") },
+        )
+        emitter.emitCompletedState()
+
+        assertNull(emitter.emitSilentFailureState(RuntimeException("error")))
+
+        coVerify(exactly = 0) { flowCollector.emit(any()) }
+        verify(exactly = 0) { flowSubject.onError(any()) }
     }
 
     private fun makeEmitter(

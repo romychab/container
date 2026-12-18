@@ -215,6 +215,42 @@ PullToRefreshBox(
 ) { /* LazyColumn */ }
 ```
 
+With `LoadRequest.Silent` a failed refresh replaces the items by
+`StoreResult.Failed`. To keep the items on screen in that case as well, use a
+request built with `keepContentOnLoadAndError()`:
+
+```kotlin
+private val store = StoreFactory.pagedStoreBuilder<Int, Photo>(0, Photo::id)
+    .setLoadRequest(LoadRequest.builder().keepContentOnLoadAndError().build())
+    .build(onFetch = dataSource::fetchPage)
+```
+
+The failure is then reported via `result.backgroundLoadState`
+(`BackgroundLoadState.Error`), and the pagination of the kept items goes on:
+the next page is loaded when the user scrolls down, and a failed next page can
+still be retried.
+
+A failed **query** change is different. With `keepContentOnQueryAndError()` the
+items of the previous query are kept as well, but their pagination stops until
+the next successful load: the kept items were not fetched by the query that has
+failed. This is also the case when the previous query is put back by
+`QueryFailureStrategy.RestorePrevious`.
+
+With a [local storage](#local-storage) a refresh shows the first page from the
+storage before it is fetched. If the fetch fails then, the list consists of the
+stored first page (the next pages are loaded on scroll), and the failure is not
+reported: the page has been shown.
+
+The store tracks its query only. If `onFetch` reads other inputs that affect
+the pages (e.g. a sort order held in a property), invalidate the store with
+`LoadInputsChangedMetadata` after their change, so a failed load is not treated
+as a refresh of the same list:
+
+```kotlin
+sortOrder = newSortOrder
+store.invalidateAsync(LoadInputsChangedMetadata)
+```
+
 ## Queries
 
 `withQuery` turns a `PagedStore<T>` into a `PagedQueryStore<Q, T>`. The

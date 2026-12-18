@@ -300,6 +300,25 @@ A silent reload restarts paging from `initialKey`, discarding the previously
 loaded pages once the new page 1 arrives - it is a full refresh of the list,
 not an in-place patch.
 
+If the reload fails, `LoadConfig.SilentLoading` replaces the list by
+`Container.Error`. Reload with `LoadConfig.SilentLoadingAndError` to keep the
+list on screen instead: the failure is reported as
+`backgroundLoadState == BackgroundLoadState.Error(e)`, and the pagination of
+the kept list goes on - `onItemRendered` still loads the next page, and a
+failed next page can still be retried via `PageState.Error.retry()`.
+
+The list is kept **without** pagination (until the next successful load) when:
+
+- the failed reload was caused by a flow dependency (section 9), or follows such
+  a failed reload: the kept list belongs to the previous dependency value;
+- the loaded pages can't be matched with the list on screen, e.g. an item was
+  removed from the list while the reload was running.
+
+Inputs read by the loader outside flow dependencies are not tracked. Pass
+`LoadInputsChangedMetadata` to the reload that follows their change
+(`subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)`),
+otherwise a failed reload continues the old list with pages of the new inputs.
+
 ## 9. Flow dependencies for filtering
 
 `PageEmitter` extends `FlowComposer`, so `dependsOnFlow` /

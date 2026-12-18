@@ -223,6 +223,40 @@ PullToRefreshBox(
 }
 ```
 
+With `LoadConfig.SilentLoading` a failed refresh replaces the list by
+`Container.Error`. To keep the list on screen in that case as well, reload with
+`LoadConfig.SilentLoadingAndError`: the failure is reported via
+`backgroundLoadState` (`BackgroundLoadState.Error`), and the pagination of the
+kept list goes on - the next page is loaded when the user scrolls down, and a
+failed next page can still be retried. The list keeps `BackgroundLoadState.Error`
+while its next pages are loaded, until the next reload or until the list is
+updated from outside (e.g. by `updateIfSuccess`).
+
+The pagination is not continued when the list is kept after a failed reload
+caused by a [flow dependency](#flow-dependencies-filtering): the next page would
+be loaded by a new filter, while the list on screen belongs to the previous one.
+Once the pagination has stopped this way, it starts again after the next
+successful load.
+
+> **Inputs that are not flow dependencies.** The page loader knows about flow
+> dependencies only. If the loader reads other inputs (e.g. a filter held in a
+> property), add `LoadInputsChangedMetadata` to the reload that follows their
+> change. Without it the reload is treated as a refresh of the same list, so
+> after its failure the next pages are loaded by the new inputs on top of the
+> list loaded by the old ones:
+>
+> ```kotlin
+> filter = newFilter
+> subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+> ```
+
+The pagination also stops, and the list is still kept, when the loaded pages
+can't be matched with the list on screen: for example, an item has been removed
+from the list while the reload was running.
+
+The kept list is continued only while it is cached. Once it is replaced by an
+error or dropped by the cache timeout, the next load starts from the first page.
+
 ## Flow Dependencies (Filtering)
 
 Page loaders support the same flow dependency mechanism as regular loader

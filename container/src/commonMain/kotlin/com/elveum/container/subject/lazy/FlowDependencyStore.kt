@@ -25,6 +25,12 @@ internal interface FlowDependencyStore {
 
     fun shutdown()
 
+    /**
+     * Whether a dependency has a new value which is not yet handled by the reload
+     * the store requests for it.
+     */
+    fun hasChangedDependencies(): Boolean
+
     fun interface RecomposeFunction {
         fun execute(config: FlowComposer.Config)
     }

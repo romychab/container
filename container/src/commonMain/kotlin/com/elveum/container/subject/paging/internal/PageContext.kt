@@ -5,6 +5,7 @@ import com.elveum.container.BackgroundLoadState
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.LoadConfig
 import com.elveum.container.errorContainer
+import com.elveum.container.isSuccess
 import com.elveum.container.pendingContainer
 import com.elveum.container.subject.transformation.LoaderDecorator
 import com.elveum.container.successContainer
@@ -19,7 +20,13 @@ internal class PageContext<Key, T>(
     private val loadConfig: LoadConfig,
     private val onScheduleNextKey: suspend (Int, Key) -> Unit,
     initialRecord: ImmutablePageRecord<Key, T>,
+    isRestart: Boolean = false,
 ) {
+
+    // Whether the page keeps the items it has shown before this load, if the load
+    // fails without emitting anything: a page which is loaded once again after its
+    // load has been interrupted.
+    val keepsShownItems = isRestart && initialRecord.safeContainer.isSuccess()
 
     val pageIndex = initialRecord.pageIndex
     val pageKey = initialRecord.pageKey

@@ -16,6 +16,7 @@ import com.elveum.container.pendingContainer
 import com.elveum.container.subject.paging.NextPageStateMetadata
 import com.elveum.container.subject.paging.OnItemRenderedCallbackMetadata
 import com.elveum.container.subject.paging.PageState
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,7 @@ internal class PageRecordsState<Key, T>(
     private val tryAgainRef: () -> Unit,
     private val onItemRenderedRef: (Int) -> Unit,
     private val onNextPageStateChanged: (PageState) -> Unit,
+    private val onListEmitted: () -> Unit = {},
 ) {
 
     private val mutex = Mutex()
@@ -40,6 +42,28 @@ internal class PageRecordsState<Key, T>(
     private val outputList = mutableListOf<T>()
     private val listMerger = ListMerger(outputList, config.itemId)
     private var sequence: Long = 0
+
+    // Updates of the list made from outside: an update is counted when it is requested,
+    // and it is counted again when it is applied to outputList.
+    @Volatile
+    private var requestedListUpdates = 0
+    private var appliedListUpdates = 0
+
+    // the latest list assigned from outside
+    @Volatile
+    private var lastRequestedListUpdate: Container.Success<List<T>>? = null
+
+    val requestedListUpdatesCount: Int get() = requestedListUpdates
+
+    // Whether the list has been updated from outside while another session was running:
+    // such updates are not applied to outputList.
+    @Volatile
+    private var isListUpdatedByOtherSession = false
+
+    // Metadata of the list taken over from the previous session: the list keeps it
+    // until it is replaced from outside. Null if the session shows only its own pages.
+    @Volatile
+    private var restoredMetadata: ContainerMetadata? = null
 
     // snapshots that are safe to access from other threads:
     private val outputListSnapshotFlow = MutableStateFlow(emptyList<T>())
@@ -50,6 +74,10 @@ internal class PageRecordsState<Key, T>(
             ?: MutablePageRecord<Key, T>(pageIndex, pageKey, priority = ++sequence)
                 .also { records.add(it) }
         mutableRecord.immutable()
+    }
+
+    suspend fun containsRecord(pageIndex: Int, pageKey: Key): Boolean = mutex.withLock {
+        findMutableRecord(pageIndex, pageKey) != null
     }
 
     suspend fun markAsCompleted(pageIndex: Int, pageKey: Key) {
@@ -72,9 +100,12 @@ internal class PageRecordsState<Key, T>(
             if (isRetry) removeErrorRecordsExceptThis(pageIndex, pageKey)
             val mutableRecord = findMutableRecord(pageIndex, pageKey) ?: return
             val nonFinalOldItems = getNonFinalItems()
-            val newContainer = container(mutableRecord.safeContainer)
+            val oldContainer = mutableRecord.safeContainer
+            val newContainer = container(oldContainer)
             mutableRecord.container = newContainer
-            if (newContainer.isCompleted()) {
+            // Items of a page which has not changed are already in the list: merging them
+            // again would undo the updates made to the list from outside.
+            if (newContainer !== oldContainer && newContainer.isCompleted()) {
                 val nonFinalNewItems = getNonFinalItems()
                 listMerger.mergeFrom(nonFinalOldItems, nonFinalNewItems)
                 updateSnapshots()
@@ -86,17 +117,60 @@ internal class PageRecordsState<Key, T>(
         }
     }
 
+    /**
+     * Take over the pages of the [previous] session after the first page of this
+     * session has failed and the list of the previous session is still shown
+     * ([keptContainer]). If the list has been updated from outside since the failure was
+     * reported, the updated list is shown instead: [listUpdatesBeforeFailure] is the value
+     * of [requestedListUpdatesCount] right before the failure has been reported.
+     *
+     * @return records of the taken pages, or `null` if the pages of the previous session
+     *   do not match the shown list. In the latter case nothing is taken.
+     */
+    suspend fun restoreFrom(
+        previous: PageRecordsState<Key, T>,
+        keptContainer: Container.Success<List<T>>,
+        listUpdatesBeforeFailure: Int = requestedListUpdatesCount,
+    ): List<ImmutablePageRecord<Key, T>>? {
+        val snapshot = previous.takeSnapshot()
+        val restoredList: RestoredList<T>
+        val restoredRecords = mutex.withLock {
+            val shownContainer = lastRequestedListUpdate
+                ?.takeIf { requestedListUpdates != listUpdatesBeforeFailure }
+                ?: keptContainer
+            restoredList = snapshot.matchWith(shownContainer.value) ?: return null
+            records.clear()
+            snapshot.records.mapTo(records) { it.restore() }
+            sequence = snapshot.sequence
+            outputList.clear()
+            outputList.addAll(restoredList.items)
+            updateSnapshots()
+            restoredMetadata = shownContainer.metadata
+            recordsSnapshot()
+        }
+        if (!restoredList.isShown) emitUpdates()
+        return restoredRecords
+    }
+
+    fun onListUpdatedByOtherSession() {
+        isListUpdatedByOtherSession = true
+    }
+
     fun intercept(container: Container<List<T>>): Container<List<T>> {
         return if (container.isSuccess()) {
             // Enforce id-uniqueness on externally supplied values too: duplicate
             // ids crash Compose LazyColumn/LazyRow (which use item id as key) and
             // break the merger's invariants. See ListMerger for details.
             val uniqueValue = container.value.distinctBy { config.itemId(it) }
+            lastRequestedListUpdate = container
+            requestedListUpdates++
+            if (restoredMetadata != null) restoredMetadata = container.metadata
             coroutineScope.launch {
                 mutex.withLock {
                     outputList.clear()
                     outputList.addAll(uniqueValue)
                     outputListSnapshotFlow.update { uniqueValue }
+                    appliedListUpdates++
                 }
             }
             container.map { it } // report other instance the loader handled the update manually
@@ -162,24 +236,75 @@ internal class PageRecordsState<Key, T>(
                 PageState.Idle
             }
             onNextPageStateChanged(pageState)
-            val outputList = outputListSnapshot()
-
-            val bgLoadMetadata = containers.firstOrNull()?.metadata?.get<BackgroundLoadMetadata>()
-                ?: BackgroundLoadMetadata(BackgroundLoadState.Idle)
-            val finalMetadata = if (config.emitMetadata) {
-                OnItemRenderedCallbackMetadata(onItemRenderedRef) +
-                        NextPageStateMetadata(pageState) +
-                        outputMergedMetadata(containers) +
-                        bgLoadMetadata
-            } else {
-                EmptyMetadata
-            }
             originEmitter.emit(
-                value = outputList,
-                metadata = finalMetadata,
+                value = outputListSnapshot(),
+                metadata = buildListMetadata(containers, pageState),
             )
+            onListEmitted()
         }
     }
+
+    private fun buildListMetadata(
+        containers: List<Container<List<T>>?>,
+        pageState: PageState,
+    ): ContainerMetadata {
+        val restoredMetadata = this.restoredMetadata
+        // the list kept after a failed reload has the background state of that reload
+        val bgLoadMetadata = (restoredMetadata ?: containers.firstOrNull()?.metadata)
+            ?.get<BackgroundLoadMetadata>()
+            ?: BackgroundLoadMetadata(BackgroundLoadState.Idle)
+        val pagingMetadata = if (config.emitMetadata) {
+            OnItemRenderedCallbackMetadata(onItemRenderedRef) +
+                    NextPageStateMetadata(pageState) +
+                    outputMergedMetadata(containers) +
+                    bgLoadMetadata
+        } else {
+            EmptyMetadata
+        }
+        return if (restoredMetadata != null) {
+            restoredMetadata + pagingMetadata
+        } else {
+            pagingMetadata
+        }
+    }
+
+    private suspend fun takeSnapshot(): Snapshot<Key, T> = mutex.withLock {
+        Snapshot(
+            records = recordsSnapshot(),
+            sequence = sequence,
+            list = outputList.toList(),
+            isListOutdated = isListUpdatedByOtherSession ||
+                    requestedListUpdates != appliedListUpdates,
+        )
+    }
+
+    // Find the list the pages of the snapshot go on with. The shown list may differ from
+    // the list of the snapshot: pages loaded right before the reload may not have reached
+    // collectors, and updates made from outside may not have reached the pages.
+    private fun Snapshot<Key, T>.matchWith(shownList: List<T>): RestoredList<T>? {
+        val shownItems = shownList.distinctBy { config.itemId(it) }
+        val shownIds = shownItems.map { config.itemId(it) }
+        val ids = list.map { config.itemId(it) }
+        return when {
+            // the update is made on top of the shown list: it must not lose loaded items
+            isListOutdated -> RestoredList(shownItems, isShown = true)
+                .takeIf { shownIds.toSet().containsAll(ids) }
+            shownIds == ids -> RestoredList(list, isShown = true)
+            // the last loaded pages have not been shown
+            ids.size > shownIds.size && ids.subList(0, shownIds.size) == shownIds ->
+                RestoredList(list, isShown = false)
+            else -> null
+        }
+    }
+
+    private fun ImmutablePageRecord<Key, T>.restore() = MutablePageRecord(
+        pageIndex = pageIndex,
+        pageKey = pageKey,
+        priority = priority,
+        container = container,
+        // the first page is never loaded again: it keeps the data it has
+        isCompleted = isCompleted || pageIndex == 0,
+    )
 
     private fun recordsSnapshot() = records.map { it.immutable() }
     private fun containersSnapshot() = records.map { it.container }
@@ -236,5 +361,19 @@ internal class PageRecordsState<Key, T>(
     private fun removeErrorRecordsExceptThis(pageIndex: Int, pageKey: Key) {
         records.removeAll { it.safeContainer.isError() && (it.pageIndex != pageIndex || it.pageKey != pageKey)  }
     }
+
+    private class Snapshot<Key, T>(
+        val records: List<ImmutablePageRecord<Key, T>>,
+        val sequence: Long,
+        val list: List<T>,
+        // whether the list misses updates made from outside
+        val isListOutdated: Boolean,
+    )
+
+    private class RestoredList<T>(
+        val items: List<T>,
+        // whether collectors already have this list
+        val isShown: Boolean,
+    )
 
 }

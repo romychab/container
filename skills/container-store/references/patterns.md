@@ -864,6 +864,17 @@ is StoreResult.Loaded -> PullToRefreshBox(
 }
 ```
 
+  With `LoadRequest.Silent` a **failed** refresh still replaces the content by
+  `Failed`. To keep the content in that case too, build the request with
+  `LoadRequest.builder().keepContentOnLoadAndError().build()`: the failure then
+  arrives as `result.backgroundLoadState == BackgroundLoadState.Error(e)` (show
+  a snackbar). In a paged store the kept list stays paginated - scrolling down
+  still loads the next page. Two exceptions: a failed *query* change (its items
+  are kept only with `keepContentOnQueryAndError()`) leaves the items of the
+  previous query without pagination until the next successful load, and a paged
+  store with a local storage shows the stored first page instead (the failure of
+  its fetch is not reported, since the page has been shown).
+
 **The old way still works.** A `refresh()` / `tryAgain()` function on the
 ViewModel delegating to `store.invalidateAsync()` in the repository is
 equivalent and remains valid. Reach for it when the reload needs extra logic

@@ -56,6 +56,21 @@ internal class StatefulEmitterImpl<T>(
         }
     }
 
+    override suspend fun emitSilentFailureState(exception: Exception): Container.Success<T>? {
+        if (!loadConfig.isSilentErrorsEnabled || exception is CancellationException) return null
+        if (isCompleted.load()) return null
+        // the value loaded by previous dependency values is not the result of this load
+        if (executeParams.flowDependencyStore.hasChangedDependencies()) return null
+        val currentContainer = executeParams.currentContainer() as? Container.Success<T> ?: return null
+        flowSubject?.onError(exception)
+        val errorBackgroundMetadata = BackgroundLoadMetadata(BackgroundLoadState.Error(exception))
+        val keptContainer = currentContainer + errorBackgroundMetadata + metadata
+        flowCollector.emit(keptContainer)
+        // the failure stays visible if the load is completed without new values
+        emitter.forgetLastItem()
+        return keptContainer
+    }
+
     override suspend fun terminateWith(
         container: Container<T>,
         metadata: ContainerMetadata

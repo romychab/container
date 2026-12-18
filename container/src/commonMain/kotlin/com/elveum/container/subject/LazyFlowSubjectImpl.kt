@@ -9,11 +9,15 @@ import com.elveum.container.EmptyReloadFunction
 import com.elveum.container.IsReloadDependenciesMetadata
 import com.elveum.container.LoadConfig
 import com.elveum.container.LoadConfigOneShotMetadata
+import com.elveum.container.LoadInputsChangedMetadata
+import com.elveum.container.LoadInputsVersionMetadata
 import com.elveum.container.LoadTrigger
 import com.elveum.container.LoadTriggerMetadata
 import com.elveum.container.ReloadFunction
 import com.elveum.container.factory.CoroutineScopeFactory
 import com.elveum.container.factory.DEFAULT_RELOAD_DEPENDENCIES_PERIOD_MILLIS
+import com.elveum.container.get
+import com.elveum.container.inputsVersion
 import com.elveum.container.internal.Lock
 import com.elveum.container.internal.withLock
 import com.elveum.container.internalDistinctUntilChanged
@@ -21,6 +25,7 @@ import com.elveum.container.stateMap
 import com.elveum.container.subject.lazy.LoadTask
 import com.elveum.container.subject.lazy.LoadTaskManager
 import com.elveum.container.subject.lazy.ScopedLazyFlowSubjectImpl
+import com.elveum.container.subject.lazy.isPendingNewLoad
 import com.elveum.container.subject.lazy.lastFilteredRealMetadata
 import com.elveum.container.update
 import kotlinx.coroutines.CoroutineScope
@@ -123,7 +128,8 @@ internal class LazyFlowSubjectImpl<T>(
                         LoadTriggerMetadata(LoadTrigger.Reload) +
                         IsReloadDependenciesMetadata(true) +
                         metadata +
-                        config?.let(::LoadConfigOneShotMetadata),
+                        config?.let(::LoadConfigOneShotMetadata) +
+                        changedInputsVersion(lastLoadTask, metadata),
             )
         } ?: emptyFlow()
     }
@@ -156,6 +162,26 @@ internal class LazyFlowSubjectImpl<T>(
         loadTaskRecord.flowSubject.flow()
     }
 
+    // The next version of loader inputs, or null if the inputs are the same
+    // as in the previous load.
+    private fun changedInputsVersion(
+        lastLoadTask: LoadTask<T>,
+        metadata: ContainerMetadata,
+    ): ContainerMetadata? {
+        // a changed dependency is already used by loads, even if the reload caused by
+        // the change is still to come
+        val isInputsChanged = metadata.get<LoadInputsChangedMetadata>() != null ||
+                flowDependencyStore.hasChangedDependencies() ||
+                // the reload is executed instead of a new load, which is not a repeat
+                // of the previous load
+                lastLoadTask.isPendingNewLoad
+        return if (isInputsChanged) {
+            LoadInputsVersionMetadata(lastLoadTask.lastRealMetadata.inputsVersion + 1)
+        } else {
+            null
+        }
+    }
+
     private fun onStart() = lock.withLock {
         collectorsCountFlow.value++
         if (collectorsCountFlow.value == 1) {
@@ -179,7 +205,9 @@ internal class LazyFlowSubjectImpl<T>(
                 flowDependencyStore.initialize(scope) { config ->
                     val loadConfigMetadata = config.loadConfig
                         ?.let(::LoadConfigOneShotMetadata)
-                    val metadata = IsReloadDependenciesMetadata(config.reloadDependencies) + loadConfigMetadata
+                    val metadata = IsReloadDependenciesMetadata(config.reloadDependencies) +
+                            LoadInputsChangedMetadata +
+                            loadConfigMetadata
                     reloadAsync(metadata = metadata)
                 }
                 loadTaskManager.startProcessingLoads(

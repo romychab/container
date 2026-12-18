@@ -70,6 +70,13 @@ internal class FlowEmitter<T>(
 
     }
 
+    /**
+     * Do not emit the last value again by [emitLastItem]: it has been replaced.
+     */
+    internal fun forgetLastItem() {
+        lastEmittedValue = null
+    }
+
     internal suspend fun emitLastItem() {
         lastEmittedValue?.let { container ->
             flowCollector.emit(container)

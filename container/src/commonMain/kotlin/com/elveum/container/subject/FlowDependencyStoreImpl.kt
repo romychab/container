@@ -41,10 +41,15 @@ internal class FlowDependencyStoreImpl(
     private var recomposeFunction: RecomposeFunction = RecomposeFunction {}
 
     private var debounceReloadJob: Job? = null
-    private val debounceFlow = MutableSharedFlow<FlowComposer.Config>(
+    private val debounceFlow = MutableSharedFlow<DependencyChange>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+
+    // the latest detected change of dependencies and the latest change a reload
+    // has been requested for
+    private var lastChangeId = 0L
+    private var lastReloadedChangeId = 0L
 
     private val flowDependencyRecords = mutableMapOf<Any, FlowDependencyRecord<*>>()
     private val activeKeys = mutableSetOf<Any>()
@@ -57,7 +62,10 @@ internal class FlowDependencyStoreImpl(
         this.recomposeFunction = recomposeFunction
         debounceReloadJob = debounceFlow
             .debounce(timeoutMillis = reloadDependenciesPeriodMillis)
-            .onEach(recomposeFunction::execute)
+            .onEach { change ->
+                recomposeFunction.execute(change.config)
+                lock.withLock { lastReloadedChangeId = change.id }
+            }
             .launchIn(scope)
     }
 
@@ -111,6 +119,7 @@ internal class FlowDependencyStoreImpl(
     override fun shutdown() = lock.withLock {
         debounceReloadJob?.cancel()
         debounceReloadJob = null
+        lastReloadedChangeId = lastChangeId
         flowDependencyRecords.values
             .toList()
             .forEach {
@@ -134,14 +143,17 @@ internal class FlowDependencyStoreImpl(
                 .map(Completed<R>::raw)
                 .distinctUntilChanged()
                 .collect { container ->
-                    containerFlow.update { container }
                     if (!firstResultDeferred.isCompleted) {
+                        containerFlow.update { container }
                         when (container) {
                             is Container.Success<R> -> firstResultDeferred.complete(container.value)
                             is Container.Error -> firstResultDeferred.completeExceptionally(container.exception)
                         }
                     } else {
-                        debounceFlow.tryEmit(key.getConfig())
+                        // the change is registered before loads can read the new value
+                        val changeId = lock.withLock { ++lastChangeId }
+                        containerFlow.update { container }
+                        debounceFlow.tryEmit(DependencyChange(changeId, key.getConfig()))
                     }
                 }
         } finally {
@@ -152,6 +164,10 @@ internal class FlowDependencyStoreImpl(
         }
     }
 
+    override fun hasChangedDependencies(): Boolean = lock.withLock {
+        lastChangeId != lastReloadedChangeId
+    }
+
     private fun Any.getConfig(): FlowComposer.Config {
         return (this as? List<Any>)
             ?.firstOrNull { it is FlowComposer.Config } as? FlowComposer.Config
@@ -160,6 +176,11 @@ internal class FlowDependencyStoreImpl(
                 reloadDependencies = false,
             )
     }
+
+    private class DependencyChange(
+        val id: Long,
+        val config: FlowComposer.Config,
+    )
 
     private class FlowDependencyRecord<R> {
         val containerFlow = MutableStateFlow<Container<R>>(pendingContainer())

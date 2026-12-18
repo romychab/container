@@ -783,6 +783,7 @@ Built-in metadata types (all in `com.elveum.container`):
 | `LoadTriggerMetadata(loadTrigger: LoadTrigger)` | Why the loader ran (`Hidden`) |
 | `LoadConfigOneShotMetadata(loadConfig: LoadConfig)` | A `LoadConfig` for one single load (`OneShot`, `Hidden`) |
 | `IsReloadDependenciesMetadata(isReloadDependencies: Boolean)` | Internal dependency-reload flag (`Hidden`) |
+| `LoadInputsChangedMetadata` | Marks a load started because loader inputs changed - a flow dependency emitted a new value, a store query was replaced (`OneShot`, `Hidden`) |
 
 > The background-load metadata class is named **`BackgroundLoadMetadata`**.
 > There is no `BackgroundLoadStateMetadata` - that name appears in some prose

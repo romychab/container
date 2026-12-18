@@ -8,6 +8,7 @@ import com.elveum.store.stores.base.QueryFailureStrategy
 import com.elveum.store.stores.base.QueryFailure
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.EmptyMetadata
+import com.elveum.container.LoadInputsChangedMetadata
 import com.elveum.container.ReloadFunction
 import com.elveum.container.ReloadFunctionMetadata
 import com.elveum.container.cache.LazyCache
@@ -68,11 +69,17 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     private val currentQueriesFlow = MutableStateFlow(mapOf<Key, Q>())
     private val asyncRequests = ConcurrentHashMap<Key, MutableStateFlow<QueryRequest<Q>>>()
 
+    // Queries of the latest loads. They are tracked per record: records of the same key
+    // are loaded independently (e.g. a fresh request reloads only its own record).
+    private val loadedQueries = ConcurrentHashMap<KeyRecord<Key>, Q>()
+
     private val cache = SubjectFactory
         .createCacheFromFactory<KeyRecord<Key>, T>(
             cacheTimeoutMillis = config.inMemoryCacheTimeout.inWholeMilliseconds,
             coroutineScopeFactory = config.buildCoroutineScopeFactory(),
             factory = { arg ->
+                // the initial load of the record uses the current query
+                loadedQueries[arg] = observeQueryFlow(arg.key).value
                 newInstance(
                     loadConfig = arg.loadRequest.config,
                     metadata = arg.loadRequest.metadata,
@@ -151,6 +158,7 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
             },
             onRemoved = { key ->
                 currentQueriesFlow.update { oldMap -> oldMap - key }
+                loadedQueries.keys.removeAll { it.key == key }
                 asyncRequests.remove(key)
             }
         ) { key ->
@@ -187,11 +195,12 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     ) {
         coroutineScope {
             getKeyRecords(key).forEach {
+                val reloadMetadata = it.loadRequest.metadata + metadata + loadInputsMetadata(it, isByQuery)
                 launch {
                     val config = configOverride
                         ?: if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
                     cache
-                        .reload(it, config, it.loadRequest.metadata + metadata)
+                        .reload(it, config, reloadMetadata)
                         .collect()
                 }
             }
@@ -205,8 +214,21 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     ) {
         getKeyRecords(key).forEach {
             val config = if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
-            cache.reloadAsync(it, config, it.loadRequest.metadata + metadata)
+            val reloadMetadata = it.loadRequest.metadata + metadata + loadInputsMetadata(it, isByQuery)
+            cache.reloadAsync(it, config, reloadMetadata)
         }
+    }
+
+    // Data loaded by one query can't be continued by pages of another one. Any reload
+    // uses the current query, which may differ from the query of the previous load
+    // even if the reload itself is not caused by the query (e.g. a refresh requested
+    // before the debounced reload of a new query).
+    private fun loadInputsMetadata(record: KeyRecord<Key>, isByQuery: Boolean): ContainerMetadata {
+        val query = observeQueryFlow(record.key).value
+        // only records with a loaded value are tracked
+        val loadedQuery = loadedQueries.replace(record, query)
+        val isQueryChanged = if (loadedQuery != null) loadedQuery != query else isByQuery
+        return if (isQueryChanged) LoadInputsChangedMetadata else EmptyMetadata
     }
 
     suspend fun optimisticUpdate(
@@ -250,7 +272,8 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
                         // subscription the record does not exist yet, so this reload is a no-op
                         // and the initial load performs the single fetch.
                         if (loadRequest.requestSource == LoadRequestSource.Fresh) {
-                            cache.reloadAsync(record, loadRequest.config, loadRequest.metadata)
+                            val reloadMetadata = loadRequest.metadata + loadInputsMetadata(record, isByQuery = false)
+                            cache.reloadAsync(record, loadRequest.config, reloadMetadata)
                         }
                     }
             }

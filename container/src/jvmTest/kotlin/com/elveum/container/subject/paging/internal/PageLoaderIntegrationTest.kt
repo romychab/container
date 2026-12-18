@@ -2,6 +2,9 @@ package com.elveum.container.subject.paging.internal
 
 import com.elveum.container.Container
 import com.elveum.container.ContainerMetadata
+import com.elveum.container.EmptyMetadata
+import com.elveum.container.LoadConfig
+import com.elveum.container.LoadTrigger
 import com.elveum.container.StatefulEmitter
 import com.elveum.container.subject.paging.PageEmitter
 import com.elveum.container.subject.paging.PageLoader
@@ -10,6 +13,7 @@ import com.elveum.container.subject.paging.nextPageState
 import com.elveum.container.subject.paging.onItemRendered
 import com.elveum.container.subject.paging.pageLoader
 import com.elveum.container.subject.transformation.LoaderDecorator
+import com.elveum.container.successContainer
 import com.uandcode.flowtest.JobStatus
 import com.uandcode.flowtest.runFlowTest
 import io.mockk.MockKAnnotations
@@ -17,6 +21,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.coVerifySequence
+import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.just
 import io.mockk.runs
@@ -1130,6 +1135,33 @@ class PageLoaderIntegrationTest {
         runCurrent()
 
         assertEquals(JobStatus.Completed(Unit), state.status)
+    }
+
+    @Test
+    fun pageLoader_whenFailedSilentReloadKeepsListWithoutPagesToLoad_completes() = runFlowTest {
+        var failFirstPage = false
+        val pageLoader = createPageLoader(initialKey = 0) {
+            if (failFirstPage) throw IllegalStateException("reload failed")
+            emitPage(listOf("a", "b")) // e.g. a cached page
+            awaitCancellation()
+        }
+        every { emitter.loadConfig } returns LoadConfig.SilentLoadingAndError
+        every { emitter.loadTrigger } returns LoadTrigger.Reload
+        every { emitter.metadata } returns EmptyMetadata
+        coEvery { emitter.emitSilentFailureState(any()) } returns successContainer(listOf("a", "b"))
+        // the first load is interrupted by the reload:
+        val firstLoad = executeInBackground { pageLoader.statefulInvoke() }
+        runCurrent()
+        firstLoad.cancel()
+        runCurrent()
+
+        failFirstPage = true
+        val reload = executeInBackground { pageLoader.statefulInvoke() }
+        runCurrent()
+
+        assertEquals(JobStatus.Completed(Unit), reload.status)
+        coVerify(exactly = 1) { emitter.emitCompletedState() }
+        coVerify(exactly = 0) { emitter.emitFailureState(any()) }
     }
 
     private fun createPageLoader(

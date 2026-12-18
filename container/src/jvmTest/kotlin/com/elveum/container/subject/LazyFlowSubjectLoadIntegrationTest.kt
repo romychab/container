@@ -3,20 +3,25 @@ package com.elveum.container.subject
 import com.elveum.container.BackgroundLoadState
 import com.elveum.container.Container
 import com.elveum.container.Container.Pending
+import com.elveum.container.Emitter
 import com.elveum.container.EmptyMetadata
 import com.elveum.container.LoadConfig
 import com.elveum.container.LoadTrigger
 import com.elveum.container.RemoteSourceType
 import com.elveum.container.ReplaceErrorsOnReload
 import com.elveum.container.SourceTypeMetadata
+import com.elveum.container.StatefulEmitter
 import com.elveum.container.backgroundLoadState
 import com.elveum.container.getOrNull
 import com.elveum.container.get
 import com.elveum.container.pendingContainer
 import com.elveum.container.sourceType
+import com.elveum.container.subject.transformation.LoaderDecorator
 import com.elveum.container.successContainer
 import com.elveum.container.utils.invokeOn
 import com.elveum.container.utils.raw
+import com.elveum.container.factory.CoroutineScopeFactory
+import kotlinx.coroutines.test.TestScope
 import com.uandcode.flowtest.CollectStatus
 import com.uandcode.flowtest.runFlowTest
 import io.mockk.coVerify
@@ -30,6 +35,56 @@ import org.junit.Test
 import org.junit.Test.None
 
 internal class LazyFlowSubjectLoadIntegrationTest : AbstractLazyFlowSubjectIntegrationTest() {
+
+    @Test
+    fun cacheExpiration_afterValueIsAssignedFromOutside_notifiesLoader() = runFlowTest {
+        val interceptedContainers = mutableListOf<Container<Int>>()
+        val loader = object : StatefulValueLoader<Int> {
+            override suspend fun Emitter<Int>.invoke() = Unit
+            override suspend fun StatefulEmitter<Int>.statefulInvoke(decorator: LoaderDecorator) {
+                emit(1)
+                emitCompletedState()
+            }
+            override fun intercept(container: Container<Int>): Container<Int> {
+                interceptedContainers += container
+                return container
+            }
+        }
+        val subject = LazyFlowSubject.create(
+            cacheTimeoutMillis = 1000,
+            coroutineScopeFactory = CoroutineScopeFactory { TestScope(scope.testScheduler) },
+            valueLoader = loader,
+        )
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+        subject.updateWith(successContainer(2))
+        runCurrent()
+
+        collector.cancel()
+        advanceTimeBy(1001)
+
+        assertEquals(listOf(successContainer(2), Pending), interceptedContainers)
+    }
+
+    @Test
+    fun load_whenCompletedAfterSilentFailure_keepsReportedFailure() = runFlowTest {
+        val exception = IllegalStateException("partial failure")
+        val loader = object : StatefulValueLoader<String> {
+            override suspend fun StatefulEmitter<String>.statefulInvoke(decorator: LoaderDecorator) {
+                emit("111")
+                emitSilentFailureState(exception)
+                emitCompletedState()
+            }
+            override suspend fun Emitter<String>.invoke() = Unit
+        }
+        val subject = createLazyFlowSubject(loadConfig = LoadConfig.SilentLoadingAndError, loader = loader)
+
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+
+        assertEquals("111", collector.lastItem.getOrNull())
+        assertEquals(BackgroundLoadState.Error(exception), collector.lastItem.backgroundLoadState)
+    }
 
     @Test
     fun newLoad_startsNewLoadWithPendingStatus() = runFlowTest {

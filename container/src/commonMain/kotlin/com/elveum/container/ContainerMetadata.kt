@@ -138,6 +138,35 @@ public data class LoadConfigOneShotMetadata(
     public val loadConfig: LoadConfig,
 ) : ContainerMetadata, ContainerMetadata.OneShot, ContainerMetadata.Hidden
 
+/**
+ * Marks a load started because the inputs of the loader have changed: a flow
+ * dependency has emitted a new value, a query has been replaced, etc. The data
+ * loaded before such a load belongs to other inputs, so it can't be continued
+ * by this load. A reload without this mark is a refresh of the same data: if the
+ * inputs have changed anyway, data loaded by old and new inputs can be mixed.
+ *
+ * For example, a page loader uses it to decide whether the pages kept after a
+ * failed silent reload can still be paginated.
+ *
+ * The library adds this mark to reloads caused by flow dependencies and by store
+ * queries. Add it yourself to a reload that follows a change of any other input
+ * read by the loader.
+ */
+public data object LoadInputsChangedMetadata : ContainerMetadata, ContainerMetadata.OneShot, ContainerMetadata.Hidden
+
+/**
+ * How many times the inputs of a loader have changed (see [LoadInputsChangedMetadata]).
+ * Unlike the mark itself, the version is carried over to all subsequent reloads, so
+ * a reload can find out that the inputs have changed even if the marked load has been
+ * replaced before it started.
+ */
+internal data class LoadInputsVersionMetadata(
+    val version: Long,
+) : ContainerMetadata, ContainerMetadata.Hidden
+
+internal val ContainerMetadata.inputsVersion: Long
+    get() = get<LoadInputsVersionMetadata>()?.version ?: 0
+
 public data object EmptyMetadata : ContainerMetadata {
     override fun plus(other: ContainerMetadata?): ContainerMetadata {
         return other ?: EmptyMetadata

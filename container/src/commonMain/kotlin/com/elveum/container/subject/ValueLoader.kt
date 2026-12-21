@@ -35,9 +35,13 @@ public interface StatefulValueLoader<T> : ValueLoader<T> {
      * value is not a value of this loader anymore, so the next values assigned from
      * outside are not passed to it until its next load.
      *
+     * A loaded value taken by the loader during its load is kept when the load
+     * completes: it is not replaced by the last value the loader has emitted.
+     *
      * It is also called with [Container.Pending] when the cache timeout expires: the
      * current value (loaded by this loader or not, updated from outside or not) is
-     * dropped, and a running load is cancelled. The returned value is ignored then.
+     * dropped, and a running load is cancelled. The returned value and an exception
+     * thrown by this call are ignored then.
      */
     public fun intercept(container: Container<T>): Container<T> = container
 

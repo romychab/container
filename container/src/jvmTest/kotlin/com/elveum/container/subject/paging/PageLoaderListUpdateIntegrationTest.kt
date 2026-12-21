@@ -3,19 +3,27 @@ package com.elveum.container.subject.paging
 import com.elveum.container.BackgroundLoadState
 import com.elveum.container.Container
 import com.elveum.container.LoadConfig
+import com.elveum.container.LoadInputsChangedMetadata
 import com.elveum.container.backgroundLoadState
 import com.elveum.container.factory.CoroutineScopeFactory
+import com.elveum.container.get
+import com.elveum.container.exceptionOrNull
+import com.elveum.container.pendingContainer
 import com.elveum.container.getOrNull
 import com.elveum.container.map
 import com.elveum.container.subject.LazyFlowSubject
 import com.elveum.container.subject.listenReloadable
+import com.elveum.container.subject.newAsyncLoad
+import com.elveum.container.subject.reloadAsync
 import com.elveum.container.subject.updateIfSuccess
+import com.elveum.container.successContainer
 import com.uandcode.flowtest.FlowTestScope
 import com.uandcode.flowtest.TestFlowCollector
 import com.uandcode.flowtest.runFlowTest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -133,7 +141,7 @@ class PageLoaderListUpdateIntegrationTest {
     }
 
     @Test
-    fun listUpdatedDuringSilentReload_isReplacedByReloadedPages() = runFlowTest {
+    fun listUpdatedDuringSilentReloadByOtherInputs_isReplacedByReloadedPages() = runFlowTest {
         var filter = "a"
         var firstPageDelay = 0L
         val loader = pageLoader<Int, Item>(
@@ -155,14 +163,14 @@ class PageLoaderListUpdateIntegrationTest {
 
         filter = "b"
         firstPageDelay = 100
-        collector.lastItem.reload(LoadConfig.SilentLoading)
+        collector.lastItem.reload(LoadConfig.SilentLoading, LoadInputsChangedMetadata)
         advanceTimeBy(50)
         subject.updateIfSuccess { list -> list.map { if (it.id == 3) it.copy(title = "updated") else it } }
         runCurrent()
         assertEquals(listOf("a0", "a1", "a2", "updated"), collector.lastItem.getOrNull()?.map { it.title })
         advanceTimeBy(51)
 
-        // the same list as after a reload without updates: the reloaded first page
+        // the list of other inputs is not mixed with the reloaded pages
         assertEquals(listOf("b0", "b1"), collector.lastItem.getOrNull()?.map { it.title })
         collector.lastItem.onItemRendered(1)
         runCurrent()
@@ -194,6 +202,294 @@ class PageLoaderListUpdateIntegrationTest {
         assertEquals(listOf(0, 1, 2), collector.lastItem.getOrNull()?.map { it.id })
     }
 
+    @Test
+    fun listUpdatedDuringReloadAfterFailedSilentReloadByOtherInputs_isReplacedByReloadedPages() = runFlowTest {
+        var filter = "a"
+        var firstPageDelay = 0L
+        var failFirstPage = false
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            val pageFilter = filter
+            if (key == 0) delay(firstPageDelay)
+            if (key == 0 && failFirstPage) throw fetchException
+            emitPage(page(key).map { it.copy(title = "$pageFilter${it.id}") })
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+        collector.lastItem.onItemRendered(1)
+        runCurrent()
+        // the list of the previous inputs is kept, since the list of the new ones is not loaded
+        filter = "b"
+        failFirstPage = true
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+        runCurrent()
+        assertEquals(listOf("a0", "a1", "a2", "a3"), collector.lastItem.getOrNull()?.map { it.title })
+
+        failFirstPage = false
+        firstPageDelay = 100
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        advanceTimeBy(50)
+        subject.updateIfSuccess { list -> list.map { if (it.id == 3) it.copy(title = "updated") else it } }
+        advanceTimeBy(51)
+
+        assertEquals(listOf("b0", "b1"), collector.lastItem.getOrNull()?.map { it.title })
+    }
+
+    @Test
+    fun itemAddedDuringSilentRefresh_afterLoadByOtherInputs_isKeptWhenFirstPageIsRefreshed() = runFlowTest {
+        var firstPageDelay = 0L
+        val loader = createControlledPageLoader(firstPageDelay = { firstPageDelay })
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        // the list of other inputs is loaded and shown
+        subject.reloadAsync(LoadConfig.SilentLoading, LoadInputsChangedMetadata)
+        runCurrent()
+
+        firstPageDelay = 100
+        subject.reloadAsync(LoadConfig.SilentLoading)
+        advanceTimeBy(50)
+        subject.updateIfSuccess { list -> listOf(Item(100)) + list }
+        advanceTimeBy(51)
+
+        assertEquals(listOf(100, 0, 1), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listAssignedDuringLoad_afterListOfOtherInputsIsDroppedFromOutside_isKept() = runFlowTest {
+        var firstPageDelay = 0L
+        var failFirstPage = false
+        val loader = createControlledPageLoader(firstPageDelay = { firstPageDelay }, failFirstPage = { failFirstPage })
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        // the list is kept after a failed load by other inputs, then it is dropped
+        failFirstPage = true
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+        runCurrent()
+        subject.updateWith(pendingContainer())
+        runCurrent()
+
+        failFirstPage = false
+        firstPageDelay = 100
+        subject.reloadAsync(LoadConfig.Normal)
+        advanceTimeBy(50)
+        subject.updateWith(successContainer(listOf(Item(100))))
+        advanceTimeBy(51)
+
+        assertEquals(listOf(100, 0, 1), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listAssignedDuringLoad_afterLoadByOtherInputsHasFailed_isKept() = runFlowTest {
+        var firstPageDelay = 0L
+        var failFirstPage = false
+        val loader = createControlledPageLoader(firstPageDelay = { firstPageDelay }, failFirstPage = { failFirstPage })
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        // the list is replaced by the error of a load by other inputs
+        failFirstPage = true
+        subject.reloadAsync(LoadConfig.Normal, LoadInputsChangedMetadata)
+        runCurrent()
+        assertEquals(fetchException, collector.lastItem.exceptionOrNull())
+
+        failFirstPage = false
+        firstPageDelay = 100
+        subject.reloadAsync(LoadConfig.Normal)
+        advanceTimeBy(50)
+        subject.updateWith(successContainer(listOf(Item(100))))
+        advanceTimeBy(51)
+
+        assertEquals(listOf(100, 0, 1), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listUpdatedRightBeforeFirstPageOfReloadByOtherInputs_isReplacedByReloadedPages() = runFlowTest {
+        var updateBeforeFirstPage = false
+        lateinit var subject: LazyFlowSubject<List<Item>>
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 0 && updateBeforeFirstPage) {
+                // the update is requested before the first page is loaded, and applied after it
+                subject.updateIfSuccess { list -> listOf(Item(100)) + list }
+            }
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        updateBeforeFirstPage = true
+        subject.reloadAsync(LoadConfig.SilentLoading, LoadInputsChangedMetadata)
+        runCurrent()
+        assertEquals(listOf(0, 1), collector.lastItem.getOrNull()?.map { it.id })
+        collector.lastItem.onItemRendered(1)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 2, 3), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listAssignedWithoutMetadata_isPaginatedThroughItsContainer() = runFlowTest {
+        val loader = createControlledPageLoader()
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        // the container is created from scratch: it has no metadata of the paged list
+        subject.updateWith(successContainer(listOf(Item(100)) + items(0..3)))
+        runCurrent()
+        assertEquals(listOf(100, 0, 1, 2, 3), collector.lastItem.getOrNull()?.map { it.id })
+        collector.lastItem.onItemRendered(4)
+        runCurrent()
+
+        assertEquals(listOf(100, 0, 1, 2, 3, 4, 5), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listAssignedWithoutMetadataWhileNextPageIsLoading_keepsNextPageState() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 2) delay(1000)
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+        assertEquals(PageState.Pending, collector.lastItem.nextPageState)
+
+        subject.updateWith(successContainer(listOf(Item(100)) + items(0..3)))
+        runCurrent()
+
+        assertEquals(listOf(100, 0, 1, 2, 3), collector.lastItem.getOrNull()?.map { it.id })
+        assertEquals(PageState.Pending, collector.lastItem.nextPageState)
+    }
+
+    @Test
+    fun listAssignedWithoutMetadata_whenLoaderEmitsNoMetadata_getsNoMetadata() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+            emitMetadata = false,
+        ) { key ->
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+
+        subject.updateWith(successContainer(listOf(Item(100)) + items(0..1)))
+        runCurrent()
+
+        assertEquals(listOf(100, 0, 1), collector.lastItem.getOrNull()?.map { it.id })
+        assertNull(collector.lastItem.metadata.get<OnItemRenderedCallbackMetadata>())
+        assertNull(collector.lastItem.metadata.get<NextPageStateMetadata>())
+    }
+
+    @Test
+    fun listAssignedWithOwnNextPageState_keepsIt() = runFlowTest {
+        val loader = createControlledPageLoader()
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        assertEquals(PageState.Idle, collector.lastItem.nextPageState)
+
+        subject.updateWith(successContainer(items(0..3), NextPageStateMetadata(PageState.Pending)))
+        runCurrent()
+
+        assertEquals(PageState.Pending, collector.lastItem.nextPageState)
+    }
+
+    @Test
+    fun listUpdatedDuringNewLoad_isReplacedByLoadedPages() = runFlowTest {
+        var firstPageDelay = 0L
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 0) delay(firstPageDelay)
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        firstPageDelay = 100
+        subject.newAsyncLoad(config = LoadConfig.SilentLoading, valueLoader = loader)
+        advanceTimeBy(50)
+        subject.updateIfSuccess { list -> listOf(Item(100)) + list }
+        advanceTimeBy(51)
+
+        assertEquals(listOf(0, 1), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun itemAddedDuringSilentRefresh_isKeptWhenFirstPageIsRefreshed() = runFlowTest {
+        var firstPageDelay = 0L
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 0) delay(firstPageDelay)
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        // the same list is loaded again, e.g. by pull-to-refresh
+        firstPageDelay = 100
+        collector.lastItem.reload(LoadConfig.SilentLoading)
+        advanceTimeBy(50)
+        subject.updateIfSuccess { list -> listOf(Item(100)) + list }
+        advanceTimeBy(51)
+
+        assertEquals(listOf(100, 0, 1, 2, 3), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun listAssignedBeforeFirstPage_isKeptWhenFirstPageIsLoaded() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            delay(100)
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        advanceTimeBy(50)
+
+        subject.updateWith(successContainer(listOf(Item(100), Item(1, title = "local"))))
+        advanceTimeBy(51)
+
+        assertEquals(listOf(Item(100), Item(0), Item(1)), collector.lastItem.getOrNull())
+    }
+
     private fun FlowTestScope.loadTwoPages(collector: TestFlowCollector<Container<List<Item>>>) {
         runCurrent()
         collector.lastItem.onItemRendered(1)
@@ -210,6 +506,22 @@ class PageLoaderListUpdateIntegrationTest {
             coroutineScopeFactory = CoroutineScopeFactory { TestScope(scope.testScheduler) },
             valueLoader = loader,
         )
+    }
+
+    private fun createControlledPageLoader(
+        firstPageDelay: () -> Long = { 0L },
+        failFirstPage: () -> Boolean = { false },
+    ): PageLoader<Int, Item> {
+        return pageLoader(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 0) delay(firstPageDelay())
+            if (key == 0 && failFirstPage()) throw fetchException
+            emitPage(page(key))
+            emitNextKey(key + 1)
+        }
     }
 
     // a loader whose pages after the first one show a cached copy before they are fetched

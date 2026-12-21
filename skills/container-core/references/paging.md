@@ -368,6 +368,11 @@ merged list, regardless of which page it originally came from - pagination
 state (`nextPageState`, loaded pages) is untouched by an `updateIfSuccess`
 call.
 
+An update made during a reload is shown at once. A refresh of the same list
+keeps it and merges the reloaded pages into the updated list. A reload by other
+inputs (changed flow dependency, new load, `LoadInputsChangedMetadata`) replaces
+the updated list as soon as its first page is loaded.
+
 ## 11. Full example
 
 A full example: a repository, a `ViewModel`, and a screen combining

@@ -81,7 +81,9 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
             factory = { arg ->
                 // A new record has not loaded anything yet. Queries of the records
                 // that have left the cache are dropped as well.
-                loadedQueries.keys.retainAll(activeRecords())
+                val activeRecords = activeRecords()
+                loadedQueries.keys.retainAll(activeRecords)
+                if (activeRecords.none { it.key == arg.key }) resetQuery(arg.key)
                 newInstance(
                     loadConfig = arg.loadRequest.config,
                     metadata = arg.loadRequest.metadata,
@@ -331,6 +333,18 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         currentQueriesFlow.update { oldMap ->
             if (oldMap[key] == failure.failedQuery) oldMap + (key to newQuery) else oldMap
         }
+    }
+
+    // The key is observed again after all its records have left the cache. Its query
+    // starts from the initial one, but the query of the previous observers may be
+    // still there: it is dropped by a coroutine, which may run later than the first
+    // load, or not run at all when the store is left completely.
+    private fun resetQuery(key: Key) {
+        val initialQuery = initialQueryProvider(key)
+        currentQueriesFlow.update { oldMap ->
+            if (oldMap.contains(key)) oldMap + (key to initialQuery) else oldMap
+        }
+        asyncRequests[key]?.value = QueryRequest(initialQuery, EmptyMetadata)
     }
 
     private fun updateQuery(key: Key, query: Q) {

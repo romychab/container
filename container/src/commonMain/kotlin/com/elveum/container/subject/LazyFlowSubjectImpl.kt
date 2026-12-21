@@ -17,7 +17,6 @@ import com.elveum.container.ReloadFunction
 import com.elveum.container.factory.CoroutineScopeFactory
 import com.elveum.container.factory.DEFAULT_RELOAD_DEPENDENCIES_PERIOD_MILLIS
 import com.elveum.container.get
-import com.elveum.container.inputsVersion
 import com.elveum.container.internal.Lock
 import com.elveum.container.internal.withLock
 import com.elveum.container.internalDistinctUntilChanged
@@ -63,6 +62,8 @@ internal class LazyFlowSubjectImpl<T>(
     private var scope: CoroutineScope? = null
     private var cancellationJob: Job? = null
     private val whenActiveRecords = mutableListOf<WhenActiveRecord>()
+    // the last version given to the loader inputs, guarded by the lock
+    private var lastInputsVersion = 0L
 
     private val reloadFunctionRef: ReloadFunction = ::reloadAsync
 
@@ -175,11 +176,9 @@ internal class LazyFlowSubjectImpl<T>(
                 // the reload is executed instead of a new load, which is not a repeat
                 // of the previous load
                 lastLoadTask.isPendingNewLoad
-        return if (isInputsChanged) {
-            LoadInputsVersionMetadata(lastLoadTask.lastRealMetadata.inputsVersion + 1)
-        } else {
-            null
-        }
+        // A version is never used twice: a new load starts from the initial version
+        // again, so the next version of the previous load can match an older load.
+        return if (isInputsChanged) LoadInputsVersionMetadata(++lastInputsVersion) else null
     }
 
     private fun onStart() = lock.withLock {

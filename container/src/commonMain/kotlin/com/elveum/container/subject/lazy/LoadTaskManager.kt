@@ -65,14 +65,17 @@ internal class LoadTaskManager<T>(
         job = null
         lastEmission = null
         outputFlow.value = Container.Pending
-        // The loader has to know that the value it has loaded is dropped, even if
-        // the value has been updated from outside since then.
         val lastLoader = inputFlow.value.lastRealLoader
-        if (lastLoader is StatefulValueLoader<T>) lastLoader.intercept(Container.Pending)
         inputFlow.value.cancel("Load task cancelled since the last collector has been stopped.")
         inputFlow.update { oldLoadTask ->
             val updatedMetadata = oldLoadTask.lastFilteredRealMetadata + LoadTriggerMetadata(LoadTrigger.CacheExpired)
             oldLoadTask.restoreLoadTask(updatedMetadata)
+        }
+        // The loader has to know that the value it has loaded is dropped, even if
+        // the value has been updated from outside since then. A loader that handles
+        // only loaded values may fail here, which must not break the subject.
+        if (lastLoader is StatefulValueLoader<T>) {
+            runCatching { lastLoader.intercept(Container.Pending) }
         }
     }
 

@@ -382,6 +382,34 @@ class PagedStoreFailedRefreshTest : AbstractPagedStoreTest() {
         secondCollector.cancel()
     }
 
+    @Test
+    fun `GIVEN request observed after query change WHEN its refresh fails THEN next page of kept items is loaded`() = runFlowTest {
+        val fetchedPages = mutableListOf<String>()
+        var failFirstPage = false
+        val store = queryStore(fetchedPages, failFirstPage = { failFirstPage })
+        val collector = store.observe(keepContentRequest).startCollecting()
+        loadTwoPages(store)
+        store.submitQueryAsync("q3")
+        loadTwoPages(store)
+        // one more request is observed, its data is loaded by the current query
+        val otherRequest = LoadRequest.builder().keepContentOnLoadAndError().build()
+        val otherCollector = store.observe(otherRequest).startCollecting()
+        runCurrent()
+        otherCollector.lastItem.onItemRendered(1)
+        runCurrent()
+        assertResult(StoreResult.Loaded(queryItems("q3", 0..3)), otherCollector.lastItem)
+
+        failFirstPage = true
+        store.invalidateAsync()
+        runCurrent()
+        failFirstPage = false
+        otherCollector.lastItem.onItemRendered(3)
+        runCurrent()
+
+        assertResult(StoreResult.Loaded(queryItems("q3", 0..5)), otherCollector.lastItem)
+        collector.cancel()
+    }
+
     private fun queryStore(
         fetchedPages: MutableList<String>,
         debounceMillis: Long = 0,

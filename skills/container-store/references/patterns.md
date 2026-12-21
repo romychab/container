@@ -864,6 +864,10 @@ is StoreResult.Loaded -> PullToRefreshBox(
 }
 ```
 
+  With any other request, pass the config to the call instead:
+  `result.invalidate(LoadConfig.SilentLoading)` keeps the content during this
+  reload only. The config applies to every observer of the store (or key).
+
   With `LoadRequest.Silent` a **failed** refresh still replaces the content by
   `Failed`. To keep the content in that case too, build the request with
   `LoadRequest.builder().keepContentOnLoadAndError().build()`: the failure then

@@ -53,6 +53,12 @@ internal class PageRecordsState<Key, T>(
     @Volatile
     private var lastRequestedListUpdate: Container.Success<List<T>>? = null
 
+    // Whether the session has got a list of its own: loaded by its pages, or taken over
+    // from the previous session. Until then the list on screen belongs to the previous
+    // load, and the first loaded page replaces it.
+    @Volatile
+    private var hasOwnList = false
+
     val requestedListUpdatesCount: Int get() = requestedListUpdates
 
     // Whether the list has been updated from outside while another session was running:
@@ -106,6 +112,7 @@ internal class PageRecordsState<Key, T>(
             // Items of a page which has not changed are already in the list: merging them
             // again would undo the updates made to the list from outside.
             if (newContainer !== oldContainer && newContainer.isCompleted()) {
+                hasOwnList = true
                 val nonFinalNewItems = getNonFinalItems()
                 listMerger.mergeFrom(nonFinalOldItems, nonFinalNewItems)
                 updateSnapshots()
@@ -144,6 +151,9 @@ internal class PageRecordsState<Key, T>(
             sequence = snapshot.sequence
             outputList.clear()
             outputList.addAll(restoredList.items)
+            // the list may contain updates which the pages of the previous session miss
+            applyListUpdateToRecords(restoredList.items)
+            hasOwnList = true
             updateSnapshots()
             restoredMetadata = shownContainer.metadata
             recordsSnapshot()
@@ -165,11 +175,17 @@ internal class PageRecordsState<Key, T>(
             lastRequestedListUpdate = container
             requestedListUpdates++
             if (restoredMetadata != null) restoredMetadata = container.metadata
+            // A list of the previous load is not mixed with pages of this one: it stays on
+            // screen as is until the first page of this session is loaded.
+            val isOwnListUpdated = hasOwnList
             coroutineScope.launch {
                 mutex.withLock {
-                    outputList.clear()
-                    outputList.addAll(uniqueValue)
-                    outputListSnapshotFlow.update { uniqueValue }
+                    if (isOwnListUpdated) {
+                        outputList.clear()
+                        outputList.addAll(uniqueValue)
+                        outputListSnapshotFlow.update { uniqueValue }
+                        applyListUpdateToRecords(uniqueValue)
+                    }
                     appliedListUpdates++
                 }
             }
@@ -305,6 +321,20 @@ internal class PageRecordsState<Key, T>(
         // the first page is never loaded again: it keeps the data it has
         isCompleted = isCompleted || pageIndex == 0,
     )
+
+    // Pages keep their own copies of items, and a page which is still being loaded puts
+    // its items to the list again when any page is loaded. So the pages have to get
+    // the update as well, otherwise they would bring the old items back.
+    private fun applyListUpdateToRecords(updatedList: List<T>) {
+        val updatedItems = updatedList.associateBy { config.itemId(it) }
+        records.forEach { record ->
+            val container = record.container
+            if (container is Container.Success) {
+                val items = container.value.mapNotNull { updatedItems[config.itemId(it)] }
+                if (items != container.value) record.container = container.map { items }
+            }
+        }
+    }
 
     private fun recordsSnapshot() = records.map { it.immutable() }
     private fun containersSnapshot() = records.map { it.container }

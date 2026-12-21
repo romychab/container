@@ -5,8 +5,10 @@ import com.elveum.container.BackgroundLoadMetadata
 import com.elveum.container.Container
 import com.elveum.container.ContainerMetadata
 import com.elveum.container.Emitter
+import com.elveum.container.backgroundLoadState
 import com.elveum.container.subject.FlowSubject
 import com.elveum.container.successContainer
+import com.elveum.container.update
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.map
@@ -18,7 +20,11 @@ internal class FlowEmitter<T>(
     private val flowSubject: FlowSubject<T>? = null,
 ) : Emitter<T> {
 
+    // the last value as it has to be emitted again when the load is completed
     private var lastEmittedValue: Container<T>? = null
+
+    // the last value as it has been emitted
+    private var lastSentContainer: Container<T>? = null
     private var _hasEmittedValues = false
     val hasEmittedValues get() = _hasEmittedValues
 
@@ -27,7 +33,9 @@ internal class FlowEmitter<T>(
     override suspend fun emit(value: T, metadata: ContainerMetadata, isLastValue: Boolean) {
         _hasEmittedValues = true
         flowSubject?.onNext(value)
-        flowCollector.emit(buildOutputContainer(value, metadata, isLoadingInBackground = !isLastValue))
+        val container = buildOutputContainer(value, metadata, isLoadingInBackground = !isLastValue)
+        lastSentContainer = container
+        flowCollector.emit(container)
         lastEmittedValue = if (isLastValue) {
             null
         } else {
@@ -78,8 +86,17 @@ internal class FlowEmitter<T>(
     }
 
     internal suspend fun emitLastItem() {
-        lastEmittedValue?.let { container ->
-            flowCollector.emit(container)
+        val lastContainer = lastEmittedValue ?: return
+        val currentContainer = executeParams.currentContainer()
+        if (currentContainer is Container.Success && currentContainer !== lastSentContainer) {
+            // The emitted value has been replaced from outside, and the loader has taken
+            // the new value (see StatefulValueLoader.intercept). The new value is kept:
+            // only its background loading is finished.
+            if (currentContainer.backgroundLoadState == BackgroundLoadState.Loading) {
+                flowCollector.emit(currentContainer.update { backgroundLoadState = BackgroundLoadState.Idle })
+            }
+        } else {
+            flowCollector.emit(lastContainer)
         }
     }
 

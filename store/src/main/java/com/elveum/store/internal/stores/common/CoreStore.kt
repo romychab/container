@@ -71,6 +71,7 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
 
     // Queries of the latest loads. They are tracked per record: records of the same key
     // are loaded independently (e.g. a fresh request reloads only its own record).
+    // A record gets its query when its first load reads it.
     private val loadedQueries = ConcurrentHashMap<KeyRecord<Key>, Q>()
 
     private val cache = SubjectFactory
@@ -78,15 +79,18 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
             cacheTimeoutMillis = config.inMemoryCacheTimeout.inWholeMilliseconds,
             coroutineScopeFactory = config.buildCoroutineScopeFactory(),
             factory = { arg ->
-                // the initial load of the record uses the current query
-                loadedQueries[arg] = observeQueryFlow(arg.key).value
+                // A new record has not loaded anything yet. Queries of the records
+                // that have left the cache are dropped as well.
+                loadedQueries.keys.retainAll(activeRecords())
                 newInstance(
                     loadConfig = arg.loadRequest.config,
                     metadata = arg.loadRequest.metadata,
                     loaderDecorator = config.loaderDecorator,
                     valueLoader = valueLoaderProvider.provideValueLoader(
                         key = arg.key,
-                        querySource = { observeQueryFlow(arg.key).value },
+                        querySource = {
+                            observeQueryFlow(arg.key).value.also { loadedQueries.putIfAbsent(arg, it) }
+                        },
                         requestSource = arg.loadRequest.requestSource,
                         delegate = createDelegate(),
                     )
@@ -158,7 +162,6 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
             },
             onRemoved = { key ->
                 currentQueriesFlow.update { oldMap -> oldMap - key }
-                loadedQueries.keys.removeAll { it.key == key }
                 asyncRequests.remove(key)
             }
         ) { key ->
@@ -195,10 +198,12 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     ) {
         coroutineScope {
             getKeyRecords(key).forEach {
-                val reloadMetadata = it.loadRequest.metadata + metadata + loadInputsMetadata(it, isByQuery)
                 launch {
                     val config = configOverride
                         ?: if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
+                    // the query is recorded only along with the reload which uses it:
+                    // this coroutine may be cancelled before it is started
+                    val reloadMetadata = it.loadRequest.metadata + metadata + loadInputsMetadata(it, isByQuery)
                     cache
                         .reload(it, config, reloadMetadata)
                         .collect()
@@ -227,7 +232,7 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     // before the debounced reload of a new query).
     private fun loadInputsMetadata(record: KeyRecord<Key>, isByQuery: Boolean): ContainerMetadata {
         val query = observeQueryFlow(record.key).value
-        // only records with a loaded value are tracked
+        // a record that has not started any load yet is not tracked
         val loadedQuery = loadedQueries.replace(record, query)
         val isQueryChanged = if (loadedQuery != null) loadedQuery != query else isByQuery
         return if (isQueryChanged) LoadInputsChangedMetadata else EmptyMetadata
@@ -353,8 +358,10 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
     }
 
     private fun getKeyRecords(key: Key): List<KeyRecord<Key>> {
-        return cache.spyOnArgs().value.filter { it.key == key }
+        return activeRecords().filter { it.key == key }
     }
+
+    private fun activeRecords(): Set<KeyRecord<Key>> = cache.spyOnArgs().value
 
     private fun LazyCache<KeyRecord<Key>, *>.observeAllKeys(): Flow<Set<Key>> {
         return spyOnArgs()

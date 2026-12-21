@@ -7,6 +7,11 @@ import com.elveum.container.FlowComposer
 import com.elveum.container.LoadConfig
 import com.elveum.container.LoadConfigOneShotMetadata
 import com.elveum.container.LoadInputsChangedMetadata
+import com.elveum.container.sourceType
+import com.elveum.container.UnknownSourceType
+import com.elveum.container.SourceTypeMetadata
+import com.elveum.container.RemoteSourceType
+import com.elveum.container.LoadInputsVersionMetadata
 import com.elveum.container.backgroundLoadState
 import com.elveum.container.errorContainer
 import com.elveum.container.factory.CoroutineScopeFactory
@@ -1209,6 +1214,78 @@ class PageLoaderFailedSilentReloadIntegrationTest {
     }
 
     @Test
+    fun failedSilentReload_whenTwoRestartedPagesFail_doesNotBringRemovedItemBack() = runFlowTest {
+        var isOffline = false
+        // the second and the third pages show their items, and then go on loading
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (isOffline) throw refreshException
+            emitPage(page(key))
+            emitNextKey(key + 1)
+            if (key > 0) {
+                delay(1000)
+                emitPage(page(key))
+            }
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+        subject.updateIfSuccess { list -> list.filter { it.id != 4 } }
+        runCurrent()
+
+        isOffline = true
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        advanceTimeBy(2001)
+
+        assertEquals(listOf(0, 1, 2, 3, 5), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
+    fun failedSilentReload_whenPageAfterRestartedOneFailsFirst_doesNotBringRemovedItemBack() = runFlowTest {
+        var isOffline = false
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            if (key == 0 && isOffline) throw refreshException
+            if (key == 1 && isOffline) {
+                delay(500)
+                throw refreshException
+            }
+            if (key == 2) {
+                delay(100)
+                if (isOffline) throw refreshException
+            }
+            emitPage(page(key))
+            emitNextKey(key + 1)
+            if (key == 1) {
+                // the second page shows its items, and then it goes on loading
+                delay(1000)
+                emitPage(page(key))
+            }
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        collector.lastItem.onItemRendered(3) // the third page is being loaded
+        runCurrent()
+        subject.updateIfSuccess { list -> list.filter { it.id != 2 } }
+        runCurrent()
+
+        isOffline = true
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        advanceTimeBy(2001)
+
+        assertEquals(listOf(0, 1, 3), collector.lastItem.getOrNull()?.map { it.id })
+    }
+
+    @Test
     fun failedSilentReload_whenRestartedPageFails_keepsItemUpdatedBeforeReload() = runFlowTest {
         var isOffline = false
         val loader = createTwoStepPageLoader(isOffline = { isOffline }, twoStepKey = 1)
@@ -1476,6 +1553,157 @@ class PageLoaderFailedSilentReloadIntegrationTest {
 
         assertEquals(listOf(0, 1, 0), fetchedKeys)
         assertEquals(items(0..3), collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun failedSilentReload_whenItemIsUpdatedDuringReload_isNotRevertedByPageLoadedBeforeRestartedOne() = runFlowTest {
+        var firstPageDelay = 0L
+        // the second page shows its items in 50ms, and then it goes on loading
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            fetchedKeys += key
+            if (key == 0) delay(firstPageDelay)
+            if (key == 0 && failFirstPage) throw refreshException
+            if (key == 1) delay(50)
+            emitPage(page(key))
+            emitNextKey(key + 1)
+            if (key == 1) delay(1000)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+        collector.lastItem.onItemRendered(1)
+        advanceTimeBy(51)
+        assertEquals(items(0..3), collector.lastItem.getOrNull())
+        failFirstPage = true
+        firstPageDelay = 100
+        collector.lastItem.reload(LoadConfig.SilentLoadingAndError)
+        advanceTimeBy(50)
+        subject.updateIfSuccess { list -> list.map { if (it.id == 2) it.copy(title = "updated") else it } }
+        advanceTimeBy(51)
+
+        // the third page is loaded while the second one, which has been interrupted
+        // by the reload, is being loaded again and has not shown anything yet
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+
+        val expectedItems = items(0..5).map { if (it.id == 2) it.copy(title = "updated") else it }
+        assertEquals(expectedItems, collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun failedSilentReload_requestedRightAfterNewLoad_whenInputsHaveChangedBefore_doesNotContinueOldPages() = runFlowTest {
+        val loader = createPageLoader()
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+        loadTwoPages(collector)
+
+        // the reload replaces the new load before the latter is started
+        failFirstPage = true
+        subject.newAsyncLoad(config = LoadConfig.SilentLoadingAndError, valueLoader = loader)
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        runCurrent()
+        failFirstPage = false
+        loader.onItemRendered(3)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0, 1, 0), fetchedKeys)
+        assertEquals(items(0..3), collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun failedSilentReload_requestedAfterNewLoadAndListUpdate_doesNotContinueOldPages() = runFlowTest {
+        val loader = createPageLoader()
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        // neither the new load nor the update is started before the reload
+        failFirstPage = true
+        subject.newAsyncLoad(config = LoadConfig.SilentLoadingAndError, valueLoader = loader)
+        subject.updateIfSuccess { it }
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        runCurrent()
+        failFirstPage = false
+        loader.onItemRendered(3)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0), fetchedKeys)
+        assertEquals(items(0..3), collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun failedSilentReload_requestedTwiceInRow_loadsNextPage() = runFlowTest {
+        val subject = createSubject()
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        failFirstPage = true
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError)
+        runCurrent()
+        failFirstPage = false
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0, 2), fetchedKeys)
+        assertEquals(items(0..5), collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun failedSilentReload_afterReloadMarkedByChangedInputs_loadsNextPage() = runFlowTest {
+        val subject = createSubject()
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+        loadTwoPages(collector)
+
+        // the mark is not carried over to the next reload
+        failSilentReload(collector)
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0, 1, 0, 2), fetchedKeys)
+        assertEquals(items(0..5), collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun reloadMarkedByChangedInputs_doesNotExposeMarkToCollectors() = runFlowTest {
+        val subject = createSubject()
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        subject.reloadAsync(LoadConfig.SilentLoadingAndError, LoadInputsChangedMetadata)
+        loadTwoPages(collector)
+        failSilentReload(collector)
+
+        collector.collectedItems.forEach { container ->
+            assertEquals(null, container.metadata.get<LoadInputsChangedMetadata>())
+            assertEquals(null, container.metadata.get<LoadInputsVersionMetadata>())
+        }
+    }
+
+    @Test
+    fun listAssignedWithMetadataWhilePaginating_losesMetadataWhenNextPageIsLoaded() = runFlowTest {
+        val loader = createPageLoader()
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        subject.updateWith(successContainer(items(0..3), SourceTypeMetadata(RemoteSourceType)))
+        runCurrent()
+        assertEquals(RemoteSourceType, collector.lastItem.metadata.sourceType)
+        loader.onItemRendered(3)
+        runCurrent()
+
+        // the list is emitted by pages again: it has the metadata of the pages only
+        assertEquals(items(0..5), collector.lastItem.getOrNull())
+        assertEquals(UnknownSourceType, collector.lastItem.metadata.sourceType)
     }
 
     // a loader whose page shows its items first, and then goes on loading (e.g. details)

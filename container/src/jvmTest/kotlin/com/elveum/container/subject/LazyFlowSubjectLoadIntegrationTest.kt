@@ -6,6 +6,7 @@ import com.elveum.container.Container.Pending
 import com.elveum.container.Emitter
 import com.elveum.container.EmptyMetadata
 import com.elveum.container.LoadConfig
+import com.elveum.container.LoadInputsChangedMetadata
 import com.elveum.container.LoadTrigger
 import com.elveum.container.RemoteSourceType
 import com.elveum.container.ReplaceErrorsOnReload
@@ -64,6 +65,54 @@ internal class LazyFlowSubjectLoadIntegrationTest : AbstractLazyFlowSubjectInteg
         advanceTimeBy(1001)
 
         assertEquals(listOf(successContainer(2), Pending), interceptedContainers)
+    }
+
+    @Test
+    fun cacheExpiration_whenLoaderCanNotInterceptPendingValue_loadsValueAgain() = runFlowTest {
+        var loads = 0
+        // the loader handles only loaded values, which are the only ones assigned by the app
+        val loader = object : StatefulValueLoader<String> {
+            override suspend fun Emitter<String>.invoke() = Unit
+            override suspend fun StatefulEmitter<String>.statefulInvoke(decorator: LoaderDecorator) {
+                emit("value${++loads}")
+                emitCompletedState()
+            }
+            override fun intercept(container: Container<String>): Container<String> {
+                return successContainer((container as Container.Success<String>).value.uppercase())
+            }
+        }
+        val subject = LazyFlowSubject.create(
+            cacheTimeoutMillis = 1000,
+            coroutineScopeFactory = CoroutineScopeFactory { TestScope(scope.testScheduler) },
+            valueLoader = loader,
+        )
+        val collector = subject.listen().startCollecting()
+        runCurrent()
+        collector.cancel()
+        advanceTimeBy(1001)
+
+        val newCollector = subject.listen().startCollecting()
+        runCurrent()
+
+        assertEquals("value2", newCollector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun reload_afterReloadMarkedByChangedInputs_doesNotPassMarkToLoader() = runFlowTest {
+        val marks = mutableListOf<Boolean>()
+        val subject = createLazyFlowSubject {
+            marks += metadata.get<LoadInputsChangedMetadata>() != null
+            emit("111")
+        }
+        subject.listen().startCollecting()
+        runCurrent()
+
+        subject.reloadAsync(metadata = LoadInputsChangedMetadata)
+        runCurrent()
+        subject.reloadAsync()
+        runCurrent()
+
+        assertEquals(listOf(false, true, false), marks)
     }
 
     @Test

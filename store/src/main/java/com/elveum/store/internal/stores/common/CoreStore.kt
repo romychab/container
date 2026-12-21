@@ -211,9 +211,11 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         key: Key,
         metadata: ContainerMetadata,
         isByQuery: Boolean = false,
+        configOverride: LoadConfig? = null,
     ) {
         getKeyRecords(key).forEach {
-            val config = if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
+            val config = configOverride
+                ?: if (isByQuery) it.loadRequest.queryConfig else it.loadRequest.config
             val reloadMetadata = it.loadRequest.metadata + metadata + loadInputsMetadata(it, isByQuery)
             cache.reloadAsync(it, config, reloadMetadata)
         }
@@ -255,8 +257,8 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         request: LoadRequest?
     ): Flow<StoreResult<T>> {
         val loadRequestFlow = request?.let(::flowOf) ?: config.loadRequestFlow
-        val reloadFunctionRef: ReloadFunction = { _, metadata ->
-            invalidateAsync(key, isByQuery = false, metadata = metadata)
+        val reloadFunctionRef: ReloadFunction = { config, metadata ->
+            invalidateAsync(key, isByQuery = false, metadata = metadata, configOverride = config)
         }
         return loadRequestFlow
             // make-before-break keeps the key registered while the load request changes,

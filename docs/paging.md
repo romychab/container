@@ -314,6 +314,15 @@ suspend fun toggleLike(item: Item) {
 }
 ```
 
+An update made while the list is being reloaded is shown at once. What happens
+next depends on the reload:
+
+- The reload loads the same list again (a refresh): the update is kept, and the
+  reloaded pages are merged into the updated list.
+- The reload uses other inputs (a changed flow dependency, a new load, or a
+  reload marked with `LoadInputsChangedMetadata`): the updated list stays on
+  screen until the first page of the new list is loaded, and then it is replaced.
+
 ## PageEmitter API
 
 Inside the `pageLoader` block, you have access to the `PageEmitter<Key, T>`

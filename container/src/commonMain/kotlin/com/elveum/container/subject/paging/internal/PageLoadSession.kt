@@ -16,6 +16,7 @@ internal class PageLoadSession<Key, T>(
     val loaderDecorator: LoaderDecorator,
     val onNextPageStateChanged: (PageState) -> Unit,
     previousSession: PageLoadSession<Key, T>? = null,
+    isOtherListShown: Boolean = false,
     private val onListEmitted: (PageLoadSession<Key, T>) -> Unit = {},
 ) {
 
@@ -48,6 +49,7 @@ internal class PageLoadSession<Key, T>(
             this.previousSession = null
             onListEmitted(this)
         },
+        isOtherListShown = isOtherListShown,
     )
 
     private val scopedLoader = ScopedPageLoader(

@@ -16,6 +16,7 @@ import com.elveum.container.pendingContainer
 import com.elveum.container.subject.paging.NextPageStateMetadata
 import com.elveum.container.subject.paging.OnItemRenderedCallbackMetadata
 import com.elveum.container.subject.paging.PageState
+import com.elveum.container.update
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +36,8 @@ internal class PageRecordsState<Key, T>(
     private val onItemRenderedRef: (Int) -> Unit,
     private val onNextPageStateChanged: (PageState) -> Unit,
     private val onListEmitted: () -> Unit = {},
+    // whether the list shown when the load has started is loaded by other inputs
+    private val isOtherListShown: Boolean = false,
 ) {
 
     private val mutex = Mutex()
@@ -55,7 +58,7 @@ internal class PageRecordsState<Key, T>(
 
     // Whether the session has got a list of its own: loaded by its pages, or taken over
     // from the previous session. Until then the list on screen belongs to the previous
-    // load, and the first loaded page replaces it.
+    // load. If that list is loaded by other inputs, the first loaded page replaces it.
     @Volatile
     private var hasOwnList = false
 
@@ -70,6 +73,10 @@ internal class PageRecordsState<Key, T>(
     // until it is replaced from outside. Null if the session shows only its own pages.
     @Volatile
     private var restoredMetadata: ContainerMetadata? = null
+
+    // The state of the next page in the last emitted list.
+    @Volatile
+    private var lastPageState: PageState = PageState.Idle
 
     // snapshots that are safe to access from other threads:
     private val outputListSnapshotFlow = MutableStateFlow(emptyList<T>())
@@ -175,9 +182,11 @@ internal class PageRecordsState<Key, T>(
             lastRequestedListUpdate = container
             requestedListUpdates++
             if (restoredMetadata != null) restoredMetadata = container.metadata
-            // A list of the previous load is not mixed with pages of this one: it stays on
-            // screen as is until the first page of this session is loaded.
-            val isOwnListUpdated = hasOwnList
+            // A list loaded by other inputs is not mixed with pages of this load: it stays
+            // on screen as is until the first page of this session is loaded. In other
+            // cases the assigned list becomes the list of the session, and loaded pages
+            // are merged into it.
+            val isOwnListUpdated = hasOwnList || !isOtherListShown
             coroutineScope.launch {
                 mutex.withLock {
                     if (isOwnListUpdated) {
@@ -189,7 +198,7 @@ internal class PageRecordsState<Key, T>(
                     appliedListUpdates++
                 }
             }
-            container.map { it } // report other instance the loader handled the update manually
+            withPagingMetadata(container)
         } else {
             container
         }
@@ -199,12 +208,13 @@ internal class PageRecordsState<Key, T>(
 
     fun observeRecordSnapshots() = recordsSnapshotFlow
 
+    // A loaded page may have no items: it is loaded empty, or all its items are
+    // removed from outside. Such a page is emitted as well, otherwise the next page
+    // would wait for it forever.
     fun observePageSnapshots(pageIndex: Int): Flow<List<T>> {
         return recordsSnapshotFlow
             .filter { map -> map.contains(pageIndex) }
-            .mapNotNull { map ->
-                map[pageIndex]?.container?.getOrNull()?.takeIf { it.isNotEmpty() }
-            }
+            .mapNotNull { map -> map[pageIndex]?.container?.getOrNull() }
     }
 
     fun firstErrorPageRecord(): PageRecord<Key, T>? {
@@ -251,12 +261,27 @@ internal class PageRecordsState<Key, T>(
             } else {
                 PageState.Idle
             }
+            lastPageState = pageState
             onNextPageStateChanged(pageState)
             originEmitter.emit(
                 value = outputListSnapshot(),
                 metadata = buildListMetadata(containers, pageState),
             )
             onListEmitted()
+        }
+    }
+
+    // A list assigned from outside may be created from scratch, without the metadata
+    // of the paged list. The session goes on paginating it, so the list gets the
+    // metadata which is needed for that.
+    private fun withPagingMetadata(container: Container<List<T>>): Container<List<T>> {
+        val isPagedList = container.metadata.get<OnItemRenderedCallbackMetadata>() != null
+        return if (config.emitMetadata && !isPagedList) {
+            val pagingMetadata = OnItemRenderedCallbackMetadata(onItemRenderedRef) +
+                    NextPageStateMetadata(lastPageState)
+            container.update { metadata = pagingMetadata + metadata }
+        } else {
+            container.map { it } // other instance reports that the loader has handled the update
         }
     }
 

@@ -55,7 +55,9 @@ public fun <T> LazyFlowSubject<T>.reloadAsync(
  * Update the value immediately in a flow returned by [LazyFlowSubject.listen] by
  * using the [updater] function which accepts an old value in arguments.
  *
- * This method cancels the current load.
+ * This method cancels the current load, unless the loader takes the assigned value
+ * (see [StatefulValueLoader.intercept]): e.g. a page loader goes on paginating the
+ * updated list.
  */
 public inline fun <T> LazyFlowSubject<T>.updateWith(
     configuration: ContainerConfiguration = ContainerConfiguration(),

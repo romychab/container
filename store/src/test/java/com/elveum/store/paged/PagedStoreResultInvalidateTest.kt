@@ -49,6 +49,19 @@ class PagedStoreResultInvalidateTest : AbstractPagedStoreTest() {
     }
 
     @Test
+    fun `GIVEN request that keeps content WHEN result is invalidated without config THEN content is kept`() = runFlowTest {
+        val request = LoadRequest.builder().keepContentOnLoadAndError().build()
+        val collector = createStore().observe(request).startCollecting()
+        loadTwoPages(collector)
+
+        collector.lastItem.invalidate()
+        advanceTimeBy(50)
+
+        assertResult(StoreResult.Loaded(items(0..3)), collector.lastItem)
+        assertTrue(collector.lastItem.isBackgroundLoading())
+    }
+
+    @Test
     fun `GIVEN request that keeps content WHEN result is invalidated with normal config THEN loading is shown`() = runFlowTest {
         val request = LoadRequest.builder().keepContentOnLoadAndError().build()
         val collector = createStore().observe(request).startCollecting()

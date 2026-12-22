@@ -12,6 +12,10 @@ internal interface PageRecord<Key, T> {
 
     val safeContainer: Container<List<T>> get() = container ?: pendingContainer()
 
+    // Whether the page has had items, and all of them are removed by an update of
+    // the list made from outside.
+    val isEmptiedByUpdate: Boolean
+
     fun immutable(): ImmutablePageRecord<Key, T>
 }
 
@@ -21,8 +25,16 @@ internal class MutablePageRecord<Key, T>(
     override val priority: Long,
     override var container: Container<List<T>>? = null,
     override var isCompleted: Boolean = false,
+    override var isEmptiedByUpdate: Boolean = false,
 ) : PageRecord<Key, T> {
-    override fun immutable() = ImmutablePageRecord(pageIndex, pageKey, priority, container, isCompleted)
+    override fun immutable() = ImmutablePageRecord(
+        pageIndex = pageIndex,
+        pageKey = pageKey,
+        priority = priority,
+        container = container,
+        isCompleted = isCompleted,
+        isEmptiedByUpdate = isEmptiedByUpdate,
+    )
 }
 
 internal data class ImmutablePageRecord<Key, T>(
@@ -31,6 +43,7 @@ internal data class ImmutablePageRecord<Key, T>(
     override val priority: Long,
     override val container: Container<List<T>>?,
     override val isCompleted: Boolean,
+    override val isEmptiedByUpdate: Boolean = false,
 ) : PageRecord<Key, T> {
     override fun immutable(): ImmutablePageRecord<Key, T> = this
 }

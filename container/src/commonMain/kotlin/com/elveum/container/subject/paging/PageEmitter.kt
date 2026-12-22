@@ -37,6 +37,7 @@ public interface PageEmitter<Key, T> : FlowComposer {
      * Emit a key of the next page to be loaded (if any).
      *
      * - If there is no next page, just do not call this method.
+     * - The next page is not loaded while the current page has emitted no items.
      * - Can be called 0, 1, or multiple times (e.g. with keys from a local storage, and then with keys
      *   from a remote source).
      */

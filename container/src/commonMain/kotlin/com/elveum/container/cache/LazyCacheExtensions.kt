@@ -15,7 +15,8 @@ public typealias SimpleCacheValueLoader<Arg, T> = suspend (Arg) -> T
 /**
  * Update value in a flow returned by [LazyCache.listen].
  *
- * This method cancels the current load.
+ * This method cancels the current load, unless the loader takes the assigned value
+ * (e.g. a page loader goes on paginating the assigned list).
  *
  * @param Arg the type of the argument used to identify cached entries.
  * @param T the type of values held in the cache.

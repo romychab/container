@@ -130,7 +130,9 @@ public interface LazyFlowSubject<T> {
     /**
      * Update the value immediately in a flow returned by [listen].
      *
-     * This method cancels the current load.
+     * This method cancels the current load, unless the loader takes the assigned value
+     * (see [StatefulValueLoader.intercept]): e.g. a page loader goes on paginating the
+     * assigned list.
      */
     public fun updateWith(container: Container<T>)
 

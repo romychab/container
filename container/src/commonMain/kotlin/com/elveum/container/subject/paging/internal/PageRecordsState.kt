@@ -163,6 +163,8 @@ internal class PageRecordsState<Key, T>(
             hasOwnList = true
             updateSnapshots()
             restoredMetadata = shownContainer.metadata
+            // nothing is emitted if the list is already shown
+            lastPageState = nextPageState(buildFinalRecords().values.toList())
             recordsSnapshot()
         }
         if (!restoredList.isShown) emitUpdates()
@@ -198,7 +200,11 @@ internal class PageRecordsState<Key, T>(
                     appliedListUpdates++
                 }
             }
-            withPagingMetadata(container)
+            if (isOwnListUpdated) {
+                withPagingMetadata(container)
+            } else {
+                container.map { it } // other instance reports that the loader has handled the update
+            }
         } else {
             container
         }
@@ -208,13 +214,17 @@ internal class PageRecordsState<Key, T>(
 
     fun observeRecordSnapshots() = recordsSnapshotFlow
 
-    // A loaded page may have no items: it is loaded empty, or all its items are
-    // removed from outside. Such a page is emitted as well, otherwise the next page
+    // A page without items is not emitted: the page may get its items later (e.g. it
+    // shows an empty cached copy first), and a page loaded empty ends the list. The
+    // exception is a page whose items are all removed from outside: the next page
     // would wait for it forever.
     fun observePageSnapshots(pageIndex: Int): Flow<List<T>> {
         return recordsSnapshotFlow
             .filter { map -> map.contains(pageIndex) }
-            .mapNotNull { map -> map[pageIndex]?.container?.getOrNull() }
+            .mapNotNull { map ->
+                val record = map[pageIndex]
+                record?.container?.getOrNull()?.takeIf { it.isNotEmpty() || record.isEmptiedByUpdate }
+            }
     }
 
     fun firstErrorPageRecord(): PageRecord<Key, T>? {
@@ -249,18 +259,7 @@ internal class PageRecordsState<Key, T>(
             val firstError = containers.first() as Container.Error
             originEmitter.emitFailureState(firstError.exception)
         } else {
-            val errorRecord = finalRecords.firstOrNull { it.container is Container.Error }
-            val pageState = if (errorRecord != null) {
-                val exception = (errorRecord.container as Container.Error).exception
-                PageState.Error(
-                    exception = exception,
-                    retry = tryAgainRef,
-                )
-            } else if (containers.contains(pendingContainer())) {
-                PageState.Pending
-            } else {
-                PageState.Idle
-            }
+            val pageState = nextPageState(finalRecords)
             lastPageState = pageState
             onNextPageStateChanged(pageState)
             originEmitter.emit(
@@ -268,6 +267,21 @@ internal class PageRecordsState<Key, T>(
                 metadata = buildListMetadata(containers, pageState),
             )
             onListEmitted()
+        }
+    }
+
+    private fun nextPageState(finalRecords: List<ImmutablePageRecord<Key, T>>): PageState {
+        val errorRecord = finalRecords.firstOrNull { it.container is Container.Error }
+        return if (errorRecord != null) {
+            val exception = (errorRecord.container as Container.Error).exception
+            PageState.Error(
+                exception = exception,
+                retry = tryAgainRef,
+            )
+        } else if (finalRecords.any { it.container == pendingContainer() }) {
+            PageState.Pending
+        } else {
+            PageState.Idle
         }
     }
 
@@ -281,7 +295,7 @@ internal class PageRecordsState<Key, T>(
                     NextPageStateMetadata(lastPageState)
             container.update { metadata = pagingMetadata + metadata }
         } else {
-            container.map { it } // other instance reports that the loader has handled the update
+            container.map { it }
         }
     }
 
@@ -345,6 +359,7 @@ internal class PageRecordsState<Key, T>(
         container = container,
         // the first page is never loaded again: it keeps the data it has
         isCompleted = isCompleted || pageIndex == 0,
+        isEmptiedByUpdate = isEmptiedByUpdate,
     )
 
     // Pages keep their own copies of items, and a page which is still being loaded puts
@@ -353,10 +368,11 @@ internal class PageRecordsState<Key, T>(
     private fun applyListUpdateToRecords(updatedList: List<T>) {
         val updatedItems = updatedList.associateBy { config.itemId(it) }
         records.forEach { record ->
-            val container = record.container
-            if (container is Container.Success) {
-                val items = container.value.mapNotNull { updatedItems[config.itemId(it)] }
-                if (items != container.value) record.container = container.map { items }
+            val container = record.container as? Container.Success ?: return@forEach
+            val items = container.value.mapNotNull { updatedItems[config.itemId(it)] }
+            if (items != container.value) {
+                record.container = container.map { items }
+                if (items.isEmpty()) record.isEmptiedByUpdate = true
             }
         }
     }

@@ -109,12 +109,15 @@ public fun <T> LazyFlowSubject<T>.newSimpleAsyncLoad(
 
 /**
  * Update the value only if there is already successfully loaded old value.
+ * Otherwise nothing happens: the current load goes on.
  */
 public inline fun <T> LazyFlowSubject<T>.updateIfSuccess(
     metadata: ContainerMetadata = EmptyMetadata,
     updater: (T) -> T,
 ) {
     updateWith { oldContainer ->
+        // assigning the old value again would cancel the current load
+        if (oldContainer !is Container.Success) return
         oldContainer.transform(
             onSuccess = {
                 successContainer(updater(it), metadata)

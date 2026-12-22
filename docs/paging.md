@@ -85,7 +85,8 @@ fun <Key, T> pageLoader(
    current page. The library concatenates all loaded pages and emits the
    combined list to subscribers
 3. Call `emitNextKey(key)` to register the key of the next page. If you do
-   not call `emitNextKey`, the loader assumes there are no more pages
+   not call `emitNextKey`, the loader assumes there are no more pages. A page
+   that has emitted no items also ends the list: its next page is not loaded
 4. The next page is loaded when the user scrolls to within `fetchDistance`
    items of the end of the currently loaded data (triggered by
    `onItemRendered`)
@@ -314,13 +315,14 @@ suspend fun toggleLike(item: Item) {
 }
 ```
 
-An update made while the list is being reloaded is shown at once. What happens
-next depends on the reload:
+An update made while the list is kept on screen during a reload is shown at
+once (while the list is replaced by the loading state, `updateIfSuccess` has
+nothing to update). What happens next depends on the reload:
 
 - The reload loads the same list again (a refresh): the update is kept, and the
   reloaded pages are merged into the updated list.
-- The reload uses other inputs (a changed flow dependency, a new load, or a
-  reload marked with `LoadInputsChangedMetadata`): the updated list stays on
+- The reload uses other inputs (a changed flow dependency, a new load by the
+  same loader, or a reload marked with `LoadInputsChangedMetadata`): the updated list stays on
   screen until the first page of the new list is loaded, and then it is replaced.
 
 ## PageEmitter API

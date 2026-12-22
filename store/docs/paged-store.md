@@ -404,10 +404,13 @@ val current: StoreResult<List<Product>> = store.get()
 store.updateWith(StoreResult.Loaded(products))
 ```
 
-A `Loaded` list assigned by `updateWith` goes on being paginated: the next page
-is loaded when its last items are rendered.
+A `Loaded` list assigned by `updateWith` while the list is being paginated
+keeps its pagination: the next page is loaded when its last items are rendered,
+and a failed next page can be retried. A list assigned over a failed load is not
+paginated until the next successful load.
 
-An update made while the list is being reloaded is shown at once. If the same
+An update made while the list is kept on screen during a reload is shown at once
+(`optimisticUpdate` does nothing while the result is `Loading`). If the same
 list is loaded again (`invalidate()`, pull-to-refresh), the update is kept and
 the reloaded pages are merged into the updated list. If the list of another
 query is being loaded, the updated list stays on screen until the first page of

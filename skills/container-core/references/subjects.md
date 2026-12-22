@@ -126,9 +126,9 @@ public interface Emitter<T> : FlowComposer {
 | `newAsyncLoad(config = null, metadata = EmptyMetadata, valueLoader)` | ext | `Unit` | Fire-and-forget `newLoad` |
 | `newSimpleLoad(config = null, metadata = EmptyMetadata, valueLoader)` | ext, **suspend** | `T` | One-value loader; suspends until loaded; may throw |
 | `newSimpleAsyncLoad(config = null, metadata = EmptyMetadata, valueLoader)` | ext | `Unit` | Fire-and-forget `newSimpleLoad` |
-| `updateWith(container: Container<T>)` | member | `Unit` | Pushes a container directly; cancels the current load |
+| `updateWith(container: Container<T>)` | member | `Unit` | Pushes a container directly; cancels the current load, unless the loader takes the value (a page loader goes on paginating an assigned list) |
 | `updateWith(configuration = ContainerConfiguration()) { old -> new }` | ext, inline | `Unit` | Read-modify-write loop over `compareAndSet` |
-| `updateIfSuccess(metadata = EmptyMetadata) { oldValue -> newValue }` | ext, inline | `Unit` | Only applies when the current container is `Success` |
+| `updateIfSuccess(metadata = EmptyMetadata) { oldValue -> newValue }` | ext, inline | `Unit` | Only applies when the current container is `Success`; otherwise does nothing and the current load goes on |
 | `compareAndSet(configuration = ContainerConfiguration(), expected, updated)` | member | `Boolean` | Atomic CAS on the current container |
 | `whenActive(spyMode = true) { ... }` | member | `LazyFlowSubject<T>` | Chainable; see below |
 

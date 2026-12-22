@@ -16,8 +16,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * A page that has no items (all of them are removed from outside, or the page is loaded
- * empty) does not stop pagination: the next page is still loaded.
+ * A page that has lost all its items (they are removed from outside) does not stop
+ * pagination: the next page is still loaded. A page that is loaded empty ends the list.
  *
  * Pages have 2 items: page 0 -> 0, 1; page 1 -> 2, 3; page 2 -> 4, 5 ...
  * Page 2 and the following ones are slow (1000 ms).
@@ -166,29 +166,56 @@ class PageLoaderEmptyPageIntegrationTest {
         assertEquals(listOf(0, 1, 4, 5), collector.lastItem.getOrNull()?.map { it.id }?.take(4))
     }
 
-    // a page without items from the server
+    // A loader that always emits the next key: the list ends when a page has no items.
     @Test
-    fun emptyPageFromServer_nextPageIsLoaded() = runFlowTest {
+    fun pageLoadedEmptyWithNextKey_endsList() = runFlowTest {
         val loader = pageLoader<Int, Item>(
             initialKey = 0,
             itemId = Item::id,
             fetchDistance = 1,
         ) { key ->
             fetchedKeys += key
-            emitPage(if (key == 1) emptyList() else page(key))
-            if (key < 3) emitNextKey(key + 1)
+            emitPage(if (key < 2) page(key) else emptyList())
+            if (key < 20) emitNextKey(key + 1) // the limit only stops the test if the list goes on
         }
         val subject = createSubject(loader)
         val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+
+        repeat(3) {
+            collector.lastItem.onItemRendered(3)
+            runCurrent()
+            advanceTimeBy(5_000)
+        }
+
+        assertEquals(listOf(0, 1, 2), fetchedKeys)
+        assertEquals(items(0..3), collector.lastItem.getOrNull())
+        assertEquals(PageState.Idle, collector.lastItem.nextPageState)
+    }
+
+    // A page shows its cached copy first, and the cache is empty.
+    @Test
+    fun pageEmittedEmptyBeforeItsItems_doesNotLoadNextPagesAtOnce() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            fetchedKeys += key
+            emitPage(emptyList())
+            if (key < 20) emitNextKey(key + 1) // the limit only stops the test if pages go on
+            delay(100)
+            emitPage(page(key))
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+
         runCurrent()
-        collector.lastItem.onItemRendered(1)
-        runCurrent()
-        collector.lastItem.onItemRendered(1)
-        runCurrent()
+        assertEquals(listOf(0), fetchedKeys)
         advanceTimeBy(5_000)
 
-        assertEquals(listOf(0, 1, 2), fetchedKeys.take(3))
-        assertEquals(listOf(0, 1, 4, 5), collector.lastItem.getOrNull()?.map { it.id }?.take(4))
+        assertEquals(listOf(0), fetchedKeys)
+        assertEquals(items(0..1), collector.lastItem.getOrNull())
     }
 
     private fun FlowTestScope.loadTwoPages(collector: TestFlowCollector<Container<List<Item>>>) {

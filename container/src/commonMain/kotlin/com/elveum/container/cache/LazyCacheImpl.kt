@@ -158,7 +158,9 @@ internal class LazyCacheImpl<Arg, T>(
                 if (record?.count == 0) {
                     cacheSlotsFlow.update { oldMap -> oldMap - arg }
                 }
-                if (totalCount == 0) {
+                // The scope also runs the removals of the other records, so it lives
+                // until the last record is removed.
+                if (cacheSlots.isEmpty()) {
                     scope?.cancel()
                     scope = null
                 }

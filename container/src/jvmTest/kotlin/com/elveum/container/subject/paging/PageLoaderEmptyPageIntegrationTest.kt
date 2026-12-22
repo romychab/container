@@ -16,8 +16,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * A page that has lost all its items (they are removed from outside) does not stop
- * pagination: the next page is still loaded. A page that is loaded empty ends the list.
+ * A page without items does not stop pagination, whether it has lost all its items
+ * (they are removed from outside) or it is loaded empty: the next page is still loaded.
+ * Only a missing next key ends the list.
  *
  * Pages have 2 items: page 0 -> 0, 1; page 1 -> 2, 3; page 2 -> 4, 5 ...
  * Page 2 and the following ones are slow (1000 ms).
@@ -166,9 +167,10 @@ class PageLoaderEmptyPageIntegrationTest {
         assertEquals(listOf(0, 1, 4, 5), collector.lastItem.getOrNull()?.map { it.id }?.take(4))
     }
 
-    // A loader that always emits the next key: the list ends when a page has no items.
+    // An empty page does not end the list, only a missing next key does: the pages after
+    // the empty ones are loaded at once while the end of the list is within the fetch distance.
     @Test
-    fun pageLoadedEmptyWithNextKey_endsList() = runFlowTest {
+    fun pagesLoadedEmptyWithNextKey_loadsNextPagesUntilNoNextKey() = runFlowTest {
         val loader = pageLoader<Int, Item>(
             initialKey = 0,
             itemId = Item::id,
@@ -176,7 +178,57 @@ class PageLoaderEmptyPageIntegrationTest {
         ) { key ->
             fetchedKeys += key
             emitPage(if (key < 2) page(key) else emptyList())
-            if (key < 20) emitNextKey(key + 1) // the limit only stops the test if the list goes on
+            if (key < 5) emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        loadTwoPages(collector)
+        assertEquals(listOf(0, 1), fetchedKeys) // item 3 is not rendered yet
+
+        collector.lastItem.onItemRendered(3)
+        runCurrent()
+        advanceTimeBy(5_000)
+
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), fetchedKeys)
+        assertEquals(items(0..3), collector.lastItem.getOrNull())
+        assertEquals(PageState.Idle, collector.lastItem.nextPageState)
+    }
+
+    // The same with a first page that has no items: the list is empty until a page
+    // with items is loaded.
+    @Test
+    fun firstPagesLoadedEmptyWithNextKey_loadsNextPagesWithoutRendering() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            fetchedKeys += key
+            emitPage(if (key < 3) emptyList() else page(key))
+            if (key < 5) emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+
+        runCurrent()
+        advanceTimeBy(5_000)
+
+        assertEquals(listOf(0, 1, 2, 3), fetchedKeys) // page 4 waits for item 7 to be rendered
+        assertEquals(page(3), collector.lastItem.getOrNull())
+        assertEquals(PageState.Idle, collector.lastItem.nextPageState)
+    }
+
+    // A page that emits its own key as the next key ends the list.
+    @Test
+    fun pageEmitsItsOwnKeyAsNextKey_endsList() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            fetchedKeys += key
+            emitPage(if (key < 2) page(key) else emptyList())
+            emitNextKey(if (key < 2) key + 1 else key)
         }
         val subject = createSubject(loader)
         val collector = subject.listenReloadable().startCollecting()
@@ -190,6 +242,34 @@ class PageLoaderEmptyPageIntegrationTest {
 
         assertEquals(listOf(0, 1, 2), fetchedKeys)
         assertEquals(items(0..3), collector.lastItem.getOrNull())
+        assertEquals(PageState.Idle, collector.lastItem.nextPageState)
+    }
+
+    // A loader that filters items on the client: nothing on pages 1 and 2 matches,
+    // the pages after them have matching items.
+    @Test
+    fun pagesLoadedEmptyWithNextKey_whenNextPagesHaveItems_loadsThem() = runFlowTest {
+        val loader = pageLoader<Int, Item>(
+            initialKey = 0,
+            itemId = Item::id,
+            fetchDistance = 1,
+        ) { key ->
+            fetchedKeys += key
+            emitPage(if (key in 1..2) emptyList() else page(key))
+            if (key < 4) emitNextKey(key + 1)
+        }
+        val subject = createSubject(loader)
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+
+        repeat(3) {
+            collector.lastItem.onItemRendered(collector.lastItem.getOrNull()!!.lastIndex)
+            runCurrent()
+            advanceTimeBy(5_000)
+        }
+
+        assertEquals(listOf(0, 1, 2, 3, 4), fetchedKeys)
+        assertEquals(page(0) + page(3) + page(4), collector.lastItem.getOrNull())
         assertEquals(PageState.Idle, collector.lastItem.nextPageState)
     }
 

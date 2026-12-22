@@ -31,6 +31,8 @@ internal class PageEmitterImpl<Key, T>(
     }
 
     override suspend fun emitNextKey(key: Key) {
+        // a page that points to itself would be loaded again and again: the list ends here
+        if (key == context.pageKey) return
         val shouldEmit = mutex.withLock {
             if (!emittedKeys.contains(key)) {
                 emittedKeys.add(key)

@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
  * val itemsPageLoader = pageLoader(initialKey = 0) { index ->
  *     val items = source.fetchItems(pageIndex = index, pageSize = 20)
  *     emitPage(items) // emit loaded items of the current page
- *     emitNextKey(index + 1) // emit a key for the next page to be loaded
+ *     if (items.size == 20) {
+ *         emitNextKey(index + 1) // emit a key for the next page to be loaded
+ *     }
  * }
  *
  * val subject = LazyFlowSubject.create(
@@ -29,7 +31,10 @@ import kotlinx.coroutines.flow.StateFlow
  * data from a local storage at first, and after that - from a remote store.
  *
  * The `emitNextKey` can be called either 1 time (when there is a next page
- * available), or 0 time (if the current page is the last one).
+ * available), or 0 time (if the current page is the last one). Only a missing
+ * next key ends the list: a page with no items does not. After a page is loaded
+ * empty, the next page is loaded as long as the end of the list is within the
+ * fetch distance, so do not emit a next key at the end of the list.
  *
  * If [emitMetadata] is set to `true`, then emitted containers include additional
  * metadata values:

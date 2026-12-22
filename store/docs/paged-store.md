@@ -79,7 +79,11 @@ public data class PagedList<PageKey : Any, T : Any>(
 
 - `items` - the items of the page
 - `nextKey` - the key of the next page, or `null` when there are no more
-  pages
+  pages. Only `null` ends the list: a page with empty `items` and a next key
+  does not. After such a page the store loads the next one at once while the
+  end of the list is within the fetch distance, so return `nextKey = null`
+  for the last page instead of an empty page with a key. A `nextKey` equal to
+  the key of the current page also ends the list
 - `metadata` - optional metadata attached to the page; it is merged into the
   metadata of the emitted `StoreResult` (see [Total Item Count](#total-item-count))
 

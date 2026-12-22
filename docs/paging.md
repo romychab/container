@@ -85,11 +85,32 @@ fun <Key, T> pageLoader(
    current page. The library concatenates all loaded pages and emits the
    combined list to subscribers
 3. Call `emitNextKey(key)` to register the key of the next page. If you do
-   not call `emitNextKey`, the loader assumes there are no more pages. A page
-   that has emitted no items also ends the list: its next page is not loaded
+   not call `emitNextKey`, the loader assumes there are no more pages. This is
+   the only way to end the list: a page with no items does not end it (see
+   [Pages Without Items](#pages-without-items))
 4. The next page is loaded when the user scrolls to within `fetchDistance`
    items of the end of the currently loaded data (triggered by
    `onItemRendered`)
+
+### Pages Without Items
+
+A page may have no items even though it is not the last one, for example when
+the items are filtered on the client. Once such a page is loaded, the loader
+goes on to its next page at once while the end of the list is within
+`fetchDistance` of the last rendered item, and stops when enough items are
+loaded. So a source that reports the end of the list with an empty page must
+not emit a next key for it, otherwise the loader keeps requesting pages:
+
+```kotlin
+emitPage(orders)
+if (orders.isNotEmpty()) emitNextKey(pageIndex + 1)
+```
+
+While a page is still being loaded and has shown no items yet (for example, an
+empty cached copy before the fetched one), its next page waits for its items.
+
+A page that emits its own key as the next key ends the list instead of being
+loaded again.
 
 ## Notifying the Loader About Rendered Items
 

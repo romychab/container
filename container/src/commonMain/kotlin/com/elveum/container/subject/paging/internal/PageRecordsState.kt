@@ -97,6 +97,8 @@ internal class PageRecordsState<Key, T>(
         mutex.withLock {
             val mutableRecord = findMutableRecord(pageIndex, pageKey) ?: return
             mutableRecord.isCompleted = true
+            // the next page may wait for this one to be loaded empty
+            updateSnapshots()
         }
     }
 
@@ -214,16 +216,18 @@ internal class PageRecordsState<Key, T>(
 
     fun observeRecordSnapshots() = recordsSnapshotFlow
 
-    // A page without items is not emitted: the page may get its items later (e.g. it
-    // shows an empty cached copy first), and a page loaded empty ends the list. The
-    // exception is a page whose items are all removed from outside: the next page
-    // would wait for it forever.
+    // A page without items is emitted only when it can't get items anymore: its load
+    // has completed (an empty page doesn't end the list, only a missing next key does),
+    // or its items are all removed from outside. Until then the page may still get its
+    // items (e.g. it shows an empty cached copy first), and the next page waits for them.
     fun observePageSnapshots(pageIndex: Int): Flow<List<T>> {
         return recordsSnapshotFlow
             .filter { map -> map.contains(pageIndex) }
             .mapNotNull { map ->
                 val record = map[pageIndex]
-                record?.container?.getOrNull()?.takeIf { it.isNotEmpty() || record.isEmptiedByUpdate }
+                record?.container?.getOrNull()?.takeIf {
+                    it.isNotEmpty() || record.isCompleted || record.isEmptiedByUpdate
+                }
             }
     }
 

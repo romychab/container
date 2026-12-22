@@ -12,6 +12,8 @@ import com.elveum.container.subject.paging.TotalPagedItemsCountMetadata
  * @param T the type of the items in the page.
  * @property items the items loaded for this page.
  * @property nextKey the key of the next page to load, or `null` if this is the last page.
+ *   Only `null` ends the list: a page with empty [items] and a next key does not, and the
+ *   next page is loaded after it. A key equal to the key of this page also ends the list.
  * @property metadata optional metadata attached to this page; it is propagated to the
  *   final output list. Defaults to [EmptyMetadata].
  */

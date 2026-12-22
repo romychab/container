@@ -113,6 +113,15 @@ public interface PageEmitter<Key, T> : FlowComposer {
   again with a key from a remote source, mirroring the local-then-remote
   `emitPage` pattern above. Calling it zero times is how a page loader
   signals "no more data" - there is no separate "end of list" flag.
+  A page with no items does **not** end the list (same rule as Android
+  Paging 3): once such a page is loaded, its next page is loaded at once while
+  the end of the list is within `fetchDistance` of the last rendered item. So
+  client-side filtering that empties a page is fine, but a source that marks
+  the end with an empty page needs `if (items.isNotEmpty()) emitNextKey(...)`,
+  otherwise the loader keeps requesting pages. A page still being loaded that
+  has shown no items yet (an empty cached copy) holds its next page back until
+  it gets items or its load completes. A page that emits its own key as the
+  next key ends the list.
 - **`metadata`** - the input metadata attached to whatever triggered this
   particular page load (a fresh scroll, a retry, a reload).
 - **`loadConfig`** - the `LoadConfig` this load is running under.
@@ -337,6 +346,7 @@ private val ordersPageLoader = pageLoader<Int, Order>(
     val config = FlowComposer.Config(LoadConfig.SilentLoading)
     val filter: String = dependsOnFlow("filter", config) { selectedFilter }
     val page = dataSource.fetchPage(pageKey)
+    // a page filtered down to no items does not end the list: the next one is loaded
     emitPage(page.orders.filter { filter == "all" || it.title.contains(filter) })
     page.nextKey?.let { emitNextKey(it) }
 }

@@ -185,7 +185,8 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
                     ?.drop(1)
                     ?.debounce(queryDebounceMillis)
                     ?.collect {
-                        invalidateAsync(key, isByQuery = true, metadata = it.metadata)
+                        // a reset query is loaded by the first load of the key
+                        if (!it.isReset) invalidateAsync(key, isByQuery = true, metadata = it.metadata)
                     }
             }
             awaitCancellation()
@@ -344,7 +345,7 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         currentQueriesFlow.update { oldMap ->
             if (oldMap.contains(key)) oldMap + (key to initialQuery) else oldMap
         }
-        asyncRequests[key]?.value = QueryRequest(initialQuery, EmptyMetadata)
+        asyncRequests[key]?.value = QueryRequest(initialQuery, EmptyMetadata, isReset = true)
     }
 
     private fun updateQuery(key: Key, query: Q) {
@@ -420,8 +421,18 @@ internal class CoreStore<Key : Any, Q : Any, T : Any, R : Any>(
         val loadRequest: LoadRequest? = null,
     )
 
-    private data class QueryRequest<Q>(
+    // [isReset] marks a request that only restores the initial query of a key observed
+    // again. It is not a part of equality: the same query submitted after that is not
+    // a new request.
+    private class QueryRequest<Q : Any>(
         val query: Q,
         val metadata: ContainerMetadata,
-    )
+        val isReset: Boolean = false,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            return other is QueryRequest<*> && other.query == query && other.metadata == metadata
+        }
+
+        override fun hashCode(): Int = 31 * query.hashCode() + metadata.hashCode()
+    }
 }

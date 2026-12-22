@@ -68,6 +68,40 @@ internal class LazyFlowSubjectLoadIntegrationTest : AbstractLazyFlowSubjectInteg
     }
 
     @Test
+    fun updateIfSuccess_beforeValueIsLoaded_doesNotCancelLoad() = runFlowTest {
+        val subject = LazyFlowSubject.create<String>(
+            coroutineScopeFactory = CoroutineScopeFactory { TestScope(scope.testScheduler) },
+        ) {
+            delay(100)
+            emit("loaded")
+        }
+        val collector = subject.listenReloadable().startCollecting()
+        advanceTimeBy(50)
+
+        subject.updateIfSuccess { "$it-updated" } // nothing is loaded yet
+        advanceTimeBy(1_000)
+
+        assertEquals("loaded", collector.lastItem.getOrNull())
+    }
+
+    @Test
+    fun updateIfSuccess_afterValueIsLoaded_updatesValue() = runFlowTest {
+        val subject = LazyFlowSubject.create<String>(
+            coroutineScopeFactory = CoroutineScopeFactory { TestScope(scope.testScheduler) },
+        ) {
+            emit("loaded")
+        }
+        val collector = subject.listenReloadable().startCollecting()
+        runCurrent()
+
+        subject.updateIfSuccess(SourceTypeMetadata(RemoteSourceType)) { "$it-updated" }
+        runCurrent()
+
+        assertEquals("loaded-updated", collector.lastItem.getOrNull())
+        assertEquals(RemoteSourceType, collector.lastItem.metadata.sourceType)
+    }
+
+    @Test
     fun cacheExpiration_whenLoaderCanNotInterceptPendingValue_loadsValueAgain() = runFlowTest {
         var loads = 0
         // the loader handles only loaded values, which are the only ones assigned by the app

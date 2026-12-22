@@ -521,6 +521,48 @@ class LazyCacheIntegrationTest {
     }
 
     @Test
+    fun recordsLeftAtDifferentMoments_areAllRemovedAfterTimeout() = scope.runFlowTest {
+        val collector1 = lazyCache.listen(key1).startCollecting()
+        val collector2 = lazyCache.listen(key2).startCollecting()
+        runCurrent()
+
+        collector1.cancel()
+        advanceTimeBy(timeoutMillis / 2)
+        collector2.cancel()
+        // the first record is removed, the second one is kept until its own timeout
+        advanceTimeBy(timeoutMillis / 2 + 1)
+        assertEquals(setOf(key2), lazyCache.spyOnArgs().value)
+        advanceTimeBy(timeoutMillis / 2)
+
+        assertEquals(emptySet<String>(), lazyCache.spyOnArgs().value)
+    }
+
+    @Test
+    fun whenActive_cancelsBlockWhenLastRecordIsRemoved() = scope.runFlowTest {
+        var isBlockRunning = false
+        lazyCache.whenActive {
+            isBlockRunning = true
+            try {
+                awaitCancellation()
+            } finally {
+                isBlockRunning = false
+            }
+        }
+        val collector1 = lazyCache.listen(key1).startCollecting()
+        val collector2 = lazyCache.listen(key2).startCollecting()
+        runCurrent()
+
+        collector1.cancel()
+        advanceTimeBy(timeoutMillis / 2)
+        collector2.cancel()
+        advanceTimeBy(timeoutMillis / 2 + 1)
+        assertTrue(isBlockRunning)
+        advanceTimeBy(timeoutMillis / 2)
+
+        assertFalse(isBlockRunning)
+    }
+
+    @Test
     fun whenActive_executedOncePerSession() = scope.runFlowTest {
         var execCount = 0
         lazyCache.whenActive { execCount++ }

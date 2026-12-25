@@ -30,6 +30,7 @@ changes - see [Keeping Content](#keeping-content).
   - [Source Modes](#source-modes)
   - [Keeping Content](#keeping-content)
 - [Observing Background Loads](#observing-background-loads)
+  - [Showing a Failed Refresh](#showing-a-failed-refresh)
 - [Where Load Requests Are Accepted](#where-load-requests-are-accepted)
 
 ## Predefined Requests
@@ -206,6 +207,33 @@ PullToRefreshBox(
     onRefresh = result::invalidate,
 ) { /* content */ }
 ```
+
+### Showing a Failed Refresh
+
+With `keepContentOnLoadAndError()` a failed reload keeps the content, and
+`backgroundLoadState` becomes `BackgroundLoadState.Error`. To show the failure as
+a one-time message, such as a toast or a snackbar, use `handleErrorOnce`:
+
+```kotlin
+import com.elveum.container.handleErrorOnce
+
+repository.getCats() // Flow<StoreResult<List<Cat>>>
+    .map { it.backgroundLoadState }
+    .distinctUntilChanged()
+    .onEach { state ->
+        state.handleErrorOnce { exception -> toaster.toast(exception.message) }
+    }
+    .launchIn(viewModelScope)
+```
+
+The error state is cached with the content, so a screen reopened before the cache
+expires receives it again. `handleErrorOnce` skips an error that has already been
+handled.
+
+The error is handled once per failed load, not once per collector: if several
+collectors observe the same data, only the first one shows the message. The
+error is marked as handled before the block runs, so a cancelled block does not
+run again.
 
 ## Where Load Requests Are Accepted
 

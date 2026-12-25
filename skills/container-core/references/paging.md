@@ -314,7 +314,9 @@ If the reload fails, `LoadConfig.SilentLoading` replaces the list by
 list on screen instead: the failure is reported as
 `backgroundLoadState == BackgroundLoadState.Error(e)`, and the pagination of
 the kept list goes on - `onItemRendered` still loads the next page, and a
-failed next page can still be retried via `PageState.Error.retry()`.
+failed next page can still be retried via `PageState.Error.retry()`. Show the
+failure in a snackbar with `handleErrorOnce` (see `BackgroundLoadState` in
+`subjects.md`).
 
 The list is kept **without** pagination (until the next successful load) when:
 

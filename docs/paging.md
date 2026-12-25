@@ -254,6 +254,9 @@ failed next page can still be retried. The list keeps `BackgroundLoadState.Error
 while its next pages are loaded, until the next reload or until the list is
 updated from outside (e.g. by `updateIfSuccess`).
 
+To show the failure in a snackbar or a toast, use
+[`handleErrorOnce`](subjects.md#backgroundloadmetadata).
+
 The pagination is not continued when the list is kept after a failed reload
 caused by a [flow dependency](#flow-dependencies-filtering): the next page would
 be loaded by a new filter, while the list on screen belongs to the previous one.

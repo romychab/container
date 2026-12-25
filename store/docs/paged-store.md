@@ -232,7 +232,8 @@ private val store = StoreFactory.pagedStoreBuilder<Int, Photo>(0, Photo::id)
 The failure is then reported via `result.backgroundLoadState`
 (`BackgroundLoadState.Error`), and the pagination of the kept items goes on:
 the next page is loaded when the user scrolls down, and a failed next page can
-still be retried.
+still be retried. To show the failure in a toast or a snackbar, see
+[Showing a Failed Refresh](load-requests.md#showing-a-failed-refresh).
 
 A failed **query** change is different. With `keepContentOnQueryAndError()` the
 items of the previous query are kept as well, but their pagination stops until

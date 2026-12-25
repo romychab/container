@@ -169,7 +169,7 @@ sealed class Example {
     data object LazySubjectPullToRefresh : Example() {
         @Transient override val category = Category.LazyFlowSubject
         @Transient override val title = "Pull to Refresh"
-        @Transient override val description = "Demonstrates silent reloading via LoadConfig.SilentLoading. Uses backgroundLoadState metadata to drive the pull-to-refresh indicator without hiding existing content."
+        @Transient override val description = "Demonstrates silent reloading via LoadConfig.SilentLoadingAndError. Uses backgroundLoadState metadata to drive the pull-to-refresh indicator and to show a failed refresh in a snackbar without hiding existing content."
 
         @Composable
         override fun Content() = PullToRefreshScreen()

@@ -12,12 +12,17 @@ class CatsRepository @Inject constructor(
     private val catsDataSource: CatsDataSource,
 ) {
 
+    // keep the loaded cats while refreshing, and also if the refresh fails
+    private val loadRequest = LoadRequest.builder()
+        .keepContentOnLoadAndError()
+        .build()
+
     private val store = StoreFactory.simpleStoreBuilder<List<Cat>>()
         .build(
             onFetch = catsDataSource::fetchCats
         )
 
-    fun getCats(): Flow<StoreResult<List<Cat>>> = store.observe(LoadRequest.Silent)
+    fun getCats(): Flow<StoreResult<List<Cat>>> = store.observe(loadRequest)
 
     data class Cat(
         val id: Long,

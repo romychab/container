@@ -36,7 +36,7 @@ The full documentation is available [here](https://docs.uandcode.com/container).
 Add the following line to your `build.gradle` file:
 
 ```
-implementation "com.elveum:container:3.9.1"
+implementation "com.elveum:container:3.10.0"
 ```
 
 ## Multiplatform Support
@@ -63,7 +63,7 @@ This changes how the library resolves depending on your build tool:
   <dependency>
       <groupId>com.elveum</groupId>
       <artifactId>container-jvm</artifactId>
-      <version>3.9.1</version>
+      <version>3.10.0</version>
   </dependency>
   ```
 

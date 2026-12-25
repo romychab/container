@@ -41,7 +41,7 @@ sealed class Example {
     data object PullToRefreshSimpleStore : Example() {
         @Transient override val category = Category.SimpleStore
         @Transient override val title = "Pull to Refresh"
-        @Transient override val description = "Refresh data silently keeping old content visible to the user."
+        @Transient override val description = "Refresh data silently keeping old content visible to the user. A failed refresh is shown in a toast."
 
         @Composable
         override fun Content() = PullToRefreshSimpleStoreScreen()

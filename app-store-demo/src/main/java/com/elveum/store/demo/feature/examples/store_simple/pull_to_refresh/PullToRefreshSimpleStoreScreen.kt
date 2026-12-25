@@ -39,9 +39,12 @@ fun PullToRefreshSimpleStoreScreen() = DemoScaffold(
     title = "Pull to Refresh",
     scrollable = false,
     description = """
-        **SimpleStore** supports silent reloading: calling **invalidate** with a custom request 
-        with enabled **keepContentOnLoad** value restarts the loader without clearing
-        the current result.
+        **SimpleStore** supports silent reloading: observing it with a custom request
+        with enabled **keepContentOnLoadAndError** option keeps the current result on screen
+        while **invalidate** reloads the data, even if the reload fails.
+
+        A failed refresh is reported via **backgroundLoadState**, and is displayed in a toast.
+        Turn on **Enable Errors** and pull the list to see it.
     """.trimIndent()
 ) {
     val viewModel: PullToRefreshSimpleStoreViewModel = hiltViewModel()

@@ -871,8 +871,12 @@ is StoreResult.Loaded -> PullToRefreshBox(
   With `LoadRequest.Silent` a **failed** refresh still replaces the content by
   `Failed`. To keep the content in that case too, build the request with
   `LoadRequest.builder().keepContentOnLoadAndError().build()`: the failure then
-  arrives as `result.backgroundLoadState == BackgroundLoadState.Error(e)` (show
-  a snackbar). In a paged store the kept list stays paginated - scrolling down
+  arrives as `result.backgroundLoadState == BackgroundLoadState.Error(e)`.
+  Show it in a snackbar or a toast with
+  `result.backgroundLoadState.handleErrorOnce { e -> ... }` (import
+  `com.elveum.container.handleErrorOnce`, since 3.10.0). It skips an error that
+  has already been handled, so the message does not repeat after a rotation or
+  when the screen is reopened. In a paged store the kept list stays paginated - scrolling down
   still loads the next page. Two exceptions: a failed *query* change (its items
   are kept only with `keepContentOnQueryAndError()`) leaves the items of the
   previous query without pagination until the next successful load, and a paged

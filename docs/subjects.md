@@ -578,6 +578,30 @@ container.fold(
 )
 ```
 
+If a reload started with `LoadConfig.SilentLoadingAndError` fails, the value stays
+on screen and `backgroundLoadState` becomes `BackgroundLoadState.Error`. To show
+the failure as a one-time message, such as a snackbar or a toast, use
+`handleErrorOnce`:
+
+```kotlin
+val backgroundLoadState = container.backgroundLoadState
+
+LaunchedEffect(backgroundLoadState) {
+    backgroundLoadState.handleErrorOnce { exception ->
+        snackbarHostState.showSnackbar(exception.message ?: "Failed to refresh")
+    }
+}
+```
+
+The error state is cached with the value, so new collectors receive it again after
+a screen rotation or when the screen is reopened. `handleErrorOnce` skips an error
+that has already been handled.
+
+The error is handled once per failed load, not once per collector: if several
+collectors observe the same data, only the first one shows the message. The
+error is marked as handled before the block runs, so a cancelled block does not
+run again.
+
 ### LoadTrigger
 
 Available inside the loader function via `loadTrigger: LoadTrigger`:

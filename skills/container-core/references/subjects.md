@@ -891,8 +891,13 @@ val withReload: Container<User> =
 public sealed class BackgroundLoadState {
     public data object Idle : BackgroundLoadState()
     public data object Loading : BackgroundLoadState()
-    public data class Error(val exception: Exception) : BackgroundLoadState()
+    public data class Error(val exception: Exception) : BackgroundLoadState() {
+        public inline fun handleErrorOnce(block: (Exception) -> Unit)
+    }
 }
+
+// does nothing for Idle and Loading
+public inline fun BackgroundLoadState.handleErrorOnce(block: (Exception) -> Unit)
 ```
 
 Populated only when `emitBackgroundLoads = true` and the load is silent. Drives
@@ -908,6 +913,26 @@ container.fold(
     },
 )
 ```
+
+After a failed `LoadConfig.SilentLoadingAndError` reload, show the error as a
+one-time message with `handleErrorOnce` (import
+`com.elveum.container.handleErrorOnce`, since 3.10.0):
+
+```kotlin
+val backgroundLoadState = container.backgroundLoadState
+LaunchedEffect(backgroundLoadState) {
+    backgroundLoadState.handleErrorOnce { e ->
+        snackbarHostState.showSnackbar(e.message ?: "Failed to refresh")
+    }
+}
+```
+
+Do not check `is BackgroundLoadState.Error` for one-time messages: the state is
+cached with the value, so the message repeats after a rotation or when the
+screen is reopened. The error is handled once per failed load, not once per collector: if several
+collectors observe the same data, only the first one shows the message. The
+error is marked as handled before the block runs, so a cancelled block does not
+run again.
 
 There is also `container.isDataLoading()`, which is
 `isPending() || backgroundLoadState == BackgroundLoadState.Loading`.

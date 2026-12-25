@@ -1,6 +1,7 @@
 package com.elveum.container.demo.feature.examples.subject_pulltorefresh
 
 import com.elveum.container.ListContainerFlow
+import com.elveum.container.demo.errors.ErrorFlagProvider
 import com.elveum.container.subject.LazyFlowSubject
 import com.elveum.container.subject.listenReloadable
 import com.github.javafaker.Faker
@@ -11,6 +12,7 @@ import javax.inject.Singleton
 @Singleton
 class CatsRepository @Inject constructor(
     private val faker: Faker,
+    private val errorFlagProvider: ErrorFlagProvider,
 ) {
 
     private val subject = LazyFlowSubject.create {
@@ -22,6 +24,7 @@ class CatsRepository @Inject constructor(
 
     private suspend fun loadCats(): List<Cat> {
         delay(2000)
+        if (errorFlagProvider.isErrorFlagEnabled()) throw RuntimeException("Failed to load cats.")
         return List(20) {
             Cat(
                 id = it + 1L,
